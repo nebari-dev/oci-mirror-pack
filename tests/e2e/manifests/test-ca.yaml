@@ -1,0 +1,57 @@
+# Stand-in for NIC's in-cluster CA (nebari-infrastructure-core
+# pkg/argocd/templates/manifests/security/): a self-signed root with NIC's
+# name constraints, the nebari-ca-issuer ClusterIssuer that signs with it, and
+# the nebari-trust-bundle Bundle projected into every namespace.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-issuer
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nebari-root-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: "Nebari root CA (e2e)"
+  secretName: nebari-root-ca
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Never
+  nameConstraints:
+    critical: true
+    permitted:
+      dnsDomains: [svc, svc.cluster.local]
+    excluded:
+      ipRanges: ["0.0.0.0/0", "::/0"]
+  issuerRef:
+    name: selfsigned-issuer
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: nebari-ca-issuer
+spec:
+  ca:
+    secretName: nebari-root-ca
+---
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  name: nebari-trust-bundle
+spec:
+  sources:
+    - useDefaultCAs: true
+    - secret:
+        name: nebari-root-ca
+        key: ca.crt
+  target:
+    configMap:
+      key: ca-certificates.crt
+    namespaceSelector: {}

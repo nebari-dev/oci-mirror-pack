@@ -1,0 +1,125 @@
+suite: deployment
+templates:
+  - templates/deployment.yaml
+  - templates/configmap.yaml
+release:
+  name: test
+  namespace: mirror
+tests:
+  - it: runs exactly one replica with Recreate
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.strategy.type, value: Recreate}
+
+  - it: pins the registry image by tag and digest
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/library/registry:3\.1\.2@sha256:[0-9a-f]{64}$
+
+  - it: listens on 5000 and runs the cert-recording wrapper
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].ports[0].containerPort", value: 5000}
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value:
+            - /bin/sh
+            - -c
+            - sha256sum /etc/distribution/tls/tls.crt > /tmp/served-cert.sha256 && exec registry serve /etc/distribution/config.yml
+
+  - it: applies the restricted security context
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+      - equal: {path: spec.template.spec.securityContext.fsGroup, value: 65532}
+
+  - it: mounts config, tls, tmp and the filesystem PVC
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: config, mountPath: /etc/distribution/config.yml, subPath: config.yml, readOnly: true}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: tls, mountPath: /etc/distribution/tls, readOnly: true}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: tmp, mountPath: /tmp}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: data, mountPath: /var/lib/registry}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: tls, secret: {secretName: test-nebari-oci-mirror-tls}}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: config, configMap: {name: test-nebari-oci-mirror-config}}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: data, persistentVolumeClaim: {claimName: test-nebari-oci-mirror-data}}
+
+  - it: uses an existing claim when one is given
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    set:
+      storage.filesystem.existingClaim: shared-cache
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: data, persistentVolumeClaim: {claimName: shared-cache}}
+
+  - it: probes /v2/ over HTTPS for readiness and startup
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value: {path: /v2/, port: 5000, scheme: HTTPS}
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet
+          value: {path: /v2/, port: 5000, scheme: HTTPS}
+
+  - it: carries a config checksum so config changes roll the pod
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/config"]
+          pattern: ^[0-9a-f]{64}$
+
+  - it: uses the release ServiceAccount
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: spec.template.spec.serviceAccountName, value: test-nebari-oci-mirror}
+
+  - it: refuses s3 storage until it is implemented
+    template: templates/deployment.yaml
+    set:
+      storage.type: s3
+    asserts:
+      - failedTemplate:
+          errorPattern: S3 storage is not implemented yet
+
+  - it: does not mount a Kubernetes API token
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}

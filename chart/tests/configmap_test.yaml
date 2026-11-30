@@ -1,0 +1,45 @@
+suite: configmap
+templates:
+  - templates/configmap.yaml
+release:
+  name: test
+  namespace: mirror
+tests:
+  - it: is named after the release
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: metadata.name, value: test-nebari-oci-mirror-config}
+
+  - it: serves TLS on 5000 from the mounted certificate
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  addr: :5000$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    certificate: /etc/distribution/tls/tls\.crt$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    key: /etc/distribution/tls/tls\.key$'}
+
+  - it: proxies the default upstream with the default ttl
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: https://ghcr\.io$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  ttl: "168h"$'}
+
+  - it: takes the upstream and ttl from values
+    values: [required-values.yaml]
+    set:
+      upstream.url: https://quay.io
+      cache.ttl: "0"
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: https://quay\.io$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: "(?m)^  ttl: \"0\"$"}
+
+  - it: enables delete for expiry, disables redirects and uses filesystem storage
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  delete:\n    enabled: true$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  redirect:\n    disable: true$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  filesystem:\n    rootdirectory: /var/lib/registry$'}
+
+  - it: configures no http secret
+    values: [required-values.yaml]
+    asserts:
+      - notMatchRegex: {path: 'data["config.yml"]', pattern: 'secret:'}

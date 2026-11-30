@@ -38,8 +38,10 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.2
-      # The release's sync-chart step runs helm lint with no values file.
       - name: helm lint
+        run: helm lint chart/ -f tests/e2e/ci-values.yaml
+      # The release's sync-chart step runs helm lint with no values file.
+      - name: helm lint (no values)
         run: helm lint chart/
       - name: deterministic render
         run: bash chart/tests/deterministic.sh
@@ -51,5 +53,5 @@ jobs:
           echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  $RUNNER_TEMP/kubeconform.tar.gz" \
             | sha256sum --check --strict
           tar -xzf "$RUNNER_TEMP/kubeconform.tar.gz" -C "$RUNNER_TEMP" kubeconform
-          helm template test chart/ \
+          helm template test chart/ -f tests/e2e/ci-values.yaml \
             | "$RUNNER_TEMP/kubeconform" -strict -ignore-missing-schemas -summary

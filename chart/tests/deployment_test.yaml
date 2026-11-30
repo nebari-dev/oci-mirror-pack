@@ -259,3 +259,19 @@ tests:
       callers: []
     asserts:
       - hasDocuments: {count: 1}
+
+  - it: restarts the registry when the certificate on disk changes
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe
+          value:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - sha256sum -c -s /tmp/served-cert.sha256 || { echo "serving certificate changed on disk since start; restarting to load it"; exit 1; }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3

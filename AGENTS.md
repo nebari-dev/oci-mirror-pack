@@ -66,7 +66,7 @@ bash chart/tests/config-rollout.sh               # needs helm and yq (mikefarah)
 kubectl, then runs:
 
 ```sh
-bash tests/e2e/kind-e2e.sh               # up, test, down (needs docker, kind, helm, kubectl, jq, yq)
+bash tests/e2e/kind-e2e.sh               # up, test, down (needs docker, kind, helm, kubectl, jq, yq, openssl, base64)
 bash tests/e2e/kind-e2e.sh up            # create or reuse kind cluster oci-mirror-e2e, cert-manager, trust-manager, a stand-in NIC CA, the chart
 bash tests/e2e/kind-e2e.sh test [case..] # run tests/e2e/run.sh against it
 bash tests/e2e/kind-e2e.sh down          # delete the cluster
@@ -75,7 +75,7 @@ STORAGE=filesystem|s3                    # storage backend for up (default files
 ```
 
 The cases (`run.sh`) are the spec's journeys: `cold`, `warm`, `expired`, `cleanup` (filesystem only),
-`mirror-down`, `missing-upstream`, `push-refused`, `netpol`. `warm`, `expired` and `cleanup` need `cold` first. `dev/Makefile` wraps them (`kind-up`, `e2e`, `down`).
+`mirror-down`, `missing-upstream`, `push-refused`, `netpol`, `cert-renewal`. `warm`, `expired` and `cleanup` need `cold` first; `cert-renewal` restarts the registry, so it runs last. `dev/Makefile` wraps them (`kind-up`, `e2e`, `down`).
 
 Third-party actions are pinned to a full commit SHA with a version comment. Every container image in
 the chart and in tests is pinned by digest. Every binary a workflow or script downloads is checked

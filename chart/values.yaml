@@ -10,8 +10,10 @@ upstream:
   url: https://ghcr.io
 
 cache:
-  # How long fetched content is kept after its last fetch, as a Go duration
-  # ("168h", "30m"). "0" keeps it forever. Tags are always re-checked upstream.
+  # How long a blob stays linked after it was fetched from upstream, as a Go
+  # duration ("168h", "30m"); local hits do not extend it. "0" never expires.
+  # Tags are always re-checked upstream. Expiry removes the repository link,
+  # not the stored data: see docs/architecture/contracts.md (Storage growth).
   ttl: 168h
 
 storage:

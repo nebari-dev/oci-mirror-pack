@@ -10,7 +10,7 @@ Pinned third-party versions this pack runs or tests with, and the advisory check
 - **Released:** 2026-09-24 (distribution/distribution v3.1.2). Older than 14 days at adoption.
 - **Adopted:** 2026-11-30
 - **GitHub advisories (distribution/distribution):** every published advisory is fixed at or before 3.1.2 (latest: GHSA-685w-q87j-wqw3, fixed in 3.1.2).
-- **Image scan** (trivy 0.69.3, HIGH and CRITICAL, 2026-11-30): Alpine packages: 0. The `registry` Go binary: 8 HIGH, 0 CRITICAL, all in Go dependencies with fixes upstream but no Distribution release that ships them yet:
+- **Image scan** (trivy 0.69.3, HIGH and CRITICAL, 2026-11-30): Alpine packages: 0. The `registry` Go binary: 8 HIGH, 0 CRITICAL (7 rows below; CVE-2026-78669 is reported for both golang.org/x/net and stdlib), all in Go dependencies with fixes upstream but no Distribution release that ships them yet:
 
 | ID | Package | Installed | Fixed | Summary |
 |---|---|---|---|---|
@@ -22,4 +22,4 @@ Pinned third-party versions this pack runs or tests with, and the advisory check
 | CVE-2026-78667 | stdlib | 1.26.8 | 1.26.9 | net/http DoS via crafted Range headers |
 | CVE-2026-97031 | stdlib | 1.26.8 | 1.26.9 | crypto/tls DoS via ECH outer extension references |
 
-  Exposure in this pack: the server is reachable only from namespaces in `callers` (NetworkPolicy), and its only outbound TLS is to the upstream. The DoS findings could take the mirror down, which clients survive by falling back to conda-forge. The x509 finding concerns the registry's TLS to the upstream; a forged upstream could serve wrong bytes, but pixi verifies every package against the lockfile sha256 and the registry checks blob digests, so it could break installs, not change them. Re-check when Distribution releases 3.1.3 or later.
+  Exposure in this pack: once the NetworkPolicy lands (plan Slice 4) the server is reachable only from namespaces in `callers`; before that, from anywhere in the cluster. Its only outbound TLS is to the upstream. The DoS findings could take the mirror down, which clients survive by falling back to conda-forge. The x509 finding concerns the registry's TLS to the upstream; a forged upstream could serve wrong bytes, but pixi verifies every package against the lockfile sha256 and the registry checks blob digests, so it could break installs, not change them. Re-check when Distribution releases 3.1.3 or later.

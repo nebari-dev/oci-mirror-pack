@@ -30,11 +30,13 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- include "nebari-oci-mirror.fullname" . -}}
 {{- end -}}
 
-{{/* Image reference: repository:tag@digest, or repository:tag when no digest is set. */}}
+{{/* Image reference: repository[:tag]@digest when a digest is set, else repository:tag. */}}
 {{- define "nebari-oci-mirror.image" -}}
 {{- $i := .Values.image -}}
-{{- if $i.digest -}}
+{{- if and $i.digest $i.tag -}}
 {{- printf "%s:%s@%s" $i.repository $i.tag $i.digest -}}
+{{- else if $i.digest -}}
+{{- printf "%s@%s" $i.repository $i.digest -}}
 {{- else -}}
 {{- printf "%s:%s" $i.repository (required "image.tag or image.digest is required" $i.tag) -}}
 {{- end -}}
@@ -63,7 +65,12 @@ seccompProfile:
 {{- if eq .Values.storage.type "filesystem" -}}
 filesystem:
   rootdirectory: /var/lib/registry
-{{- else -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Value rules a bare helm lint must tolerate. They are checked here, not in values.schema.json, so lint passes with no values while an install without them fails. Included at the top of deployment.yaml. */}}
+{{- define "nebari-oci-mirror.validate" -}}
+{{- if eq .Values.storage.type "s3" -}}
 {{- fail "S3 storage is not implemented yet; set storage.type: filesystem" -}}
 {{- end -}}
 {{- end -}}
@@ -82,7 +89,7 @@ http:
   headers:
     X-Content-Type-Options: [nosniff]
 proxy:
-  remoteurl: {{ .Values.upstream.url }}
+  remoteurl: {{ .Values.upstream.url | quote }}
   ttl: {{ .Values.cache.ttl | quote }}
 storage:
   delete:

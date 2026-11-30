@@ -20,7 +20,7 @@ tests:
   - it: proxies the default upstream with the default ttl
     values: [required-values.yaml]
     asserts:
-      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: https://ghcr\.io$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: "https://ghcr\.io"$'}
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  ttl: "168h"$'}
 
   - it: takes the upstream and ttl from values
@@ -29,7 +29,7 @@ tests:
       upstream.url: https://quay.io
       cache.ttl: "0"
     asserts:
-      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: https://quay\.io$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: "https://quay\.io"$'}
       - matchRegex: {path: 'data["config.yml"]', pattern: "(?m)^  ttl: \"0\"$"}
 
   - it: enables delete for expiry, disables redirects and uses filesystem storage
@@ -43,3 +43,8 @@ tests:
     values: [required-values.yaml]
     asserts:
       - notMatchRegex: {path: 'data["config.yml"]', pattern: 'secret:'}
+
+  - it: quotes the upstream url
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: "https://ghcr\.io"$'}

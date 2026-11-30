@@ -1,3 +1,4 @@
+{{- include "nebari-oci-mirror.validate" . }}
 {{- $fullname := include "nebari-oci-mirror.fullname" . }}
 apiVersion: apps/v1
 kind: Deployment
@@ -34,7 +35,8 @@ spec:
           image: {{ include "nebari-oci-mirror.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           # Record the certificate the process loads: registry reads it only at
-          # startup, so the liveness probe compares this hash with the file on disk.
+          # startup. The liveness probe (plan Slice 5) compares this hash with the
+          # file on disk to restart onto a renewed certificate.
           command:
             - /bin/sh
             - -c

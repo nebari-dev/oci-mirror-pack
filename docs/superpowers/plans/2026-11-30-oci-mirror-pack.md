@@ -142,7 +142,7 @@ CI: pending on the PR.
 
 **Evidence:** (local, 2026-11-30)
 ```text
-== unit           Test Suites: 7 passed, 7 total; Tests: 33 passed, 33 total
+== unit           Test Suites: 7 passed, 7 total; Tests: 35 passed, 35 total
 == rollout        config changes roll the pod
 == deterministic  deterministic
 == lint values    1 chart(s) linted, 0 chart(s) failed
@@ -153,6 +153,8 @@ PASS cold
 PASS mirror-down
 PASS missing-upstream
 PASS push-refused
+   (after review fixes, mirror namespace enforcing restricted PSA; blob delete also 405 UNSUPPORTED;
+    mutation RELEASE=no-such-release -> FAIL push-refused, FAIL cold)
    upload: 405 {"errors":[{"code":"UNSUPPORTED","message":"The operation is unsupported."}]}
    delete: 405 {"errors":[{"code":"UNSUPPORTED","message":"The operation is unsupported."}]}
    missing-upstream: package blobs 500, repodata manifests 404 (registry log)

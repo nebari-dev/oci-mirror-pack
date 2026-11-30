@@ -36,10 +36,15 @@ registry_pod() { k -n "$NAMESPACE" get pods -l "app.kubernetes.io/instance=${REL
 registry_logs() { k -n "$NAMESPACE" logs "$(registry_pod)" -c registry; }
 wait_ready() { k -n "$NAMESPACE" rollout status "deploy/${FULLNAME}" --timeout=180s >&2; }
 
-# Count stored blob data files (filesystem storage; s3 is added with the s3 slice).
+# Count stored files (filesystem storage; s3 is added with the s3 slice).
+# Fails unless it got a number: an empty result must never compare equal.
 count_stored() {
-  k -n "$NAMESPACE" exec "$(registry_pod)" -c registry -- \
-    sh -c 'find /var/lib/registry -type f 2>/dev/null | wc -l'
+  local n
+  n=$(k -n "$NAMESPACE" exec "$(registry_pod)" -c registry -- \
+    sh -c 'find /var/lib/registry -type f 2>/dev/null | wc -l') || return 1
+  n="${n//[[:space:]]/}"
+  [[ "$n" =~ ^[0-9]+$ ]] || return 1
+  echo "$n"
 }
 
 blob_stored() {
@@ -49,9 +54,10 @@ blob_stored() {
 
 # Empty the cache: delete stored content, then restart so no descriptor stays in memory.
 reset_storage() {
-  k -n "$NAMESPACE" exec "$(registry_pod)" -c registry -- rm -rf /var/lib/registry/docker
-  k -n "$NAMESPACE" rollout restart "deploy/${FULLNAME}" >&2
-  wait_ready
+  k -n "$NAMESPACE" exec "$(registry_pod)" -c registry -- rm -rf /var/lib/registry/docker || return 1
+  k -n "$NAMESPACE" rollout restart "deploy/${FULLNAME}" >&2 || return 1
+  wait_ready || return 1
+  [ "$(count_stored)" = 0 ]
 }
 
 # pixi_install <namespace> <node> <mirrors TOML array> [--expect-fail]
@@ -124,7 +130,7 @@ registry_request() {
 }
 
 case_cold() {
-  reset_storage
+  reset_storage || { echo "could not empty the cache before the cold install"; return 1; }
   pixi_install client-a "$WORKER1" "[\"$M\"]" || { echo "pixi install through the mirror alone failed"; return 1; }
   local entry repo dgst logs
   logs=$(registry_logs)
@@ -163,7 +169,7 @@ case_missing_upstream() {
 
 case_push_refused() {
   local before after out tz="${FIXTURE_BLOBS[1]#* }"
-  before=$(count_stored)
+  before=$(count_stored) || { echo "could not count stored files"; return 1; }
   out=$(registry_request POST /v2/channel-mirrors/conda-forge/noarch/tzdata/blobs/uploads/)
   log "upload: $out"
   case "$out" in 2*) echo "upload was accepted: $out"; return 1 ;; esac
@@ -172,7 +178,12 @@ case_push_refused() {
   log "delete: $out"
   case "$out" in 2*) echo "delete was accepted: $out"; return 1 ;; esac
   grep -q UNSUPPORTED <<<"$out" || { echo "delete not refused as UNSUPPORTED: $out"; return 1; }
-  after=$(count_stored)
+  # storage.delete.enabled is on for TTL expiry; the API must still refuse blob deletes.
+  out=$(registry_request DELETE "/v2/channel-mirrors/conda-forge/noarch/tzdata/blobs/sha256:${tz}")
+  log "blob delete: $out"
+  case "$out" in 2*) echo "blob delete was accepted: $out"; return 1 ;; esac
+  grep -q UNSUPPORTED <<<"$out" || { echo "blob delete not refused as UNSUPPORTED: $out"; return 1; }
+  after=$(count_stored) || { echo "could not count stored files"; return 1; }
   [ "$before" = "$after" ] || { echo "stored file count changed: $before -> $after"; return 1; }
 }
 

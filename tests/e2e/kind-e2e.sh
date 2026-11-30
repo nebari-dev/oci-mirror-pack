@@ -90,6 +90,8 @@ create_namespaces() {
   for ns in "$NAMESPACE" client-a client-b; do
     k create namespace "$ns" --dry-run=client -o yaml | k apply -f -
   done
+  # The chart must pass restricted Pod Security admission, not only field checks.
+  k label namespace "$NAMESPACE" pod-security.kubernetes.io/enforce=restricted --overwrite
   for ns in client-a client-b; do
     k -n "$ns" create configmap pixi-fixture \
       --from-file="$HERE/fixtures/env/pixi.toml" --from-file="$HERE/fixtures/env/pixi.lock" \

@@ -1,0 +1,14 @@
+# Nebari software pack metadata, consumed by software-pack-dashboard.
+# Schema: https://raw.githubusercontent.com/nebari-dev/software-pack-dashboard/main/schema/pack-metadata.schema.json
+name: oci-mirror-pack
+display_name: OCI Mirror Pack
+level: experimental
+owner: dcmcand
+deprecated: false
+# The mirror is an in-cluster service that pixi and other OCI clients call.
+# It has no user-facing route, so it does not use a NebariApp.
+nebariapp_integration: none
+scope:
+  standalone-supported: yes
+demo_notes: "Experimental: prerelease charts only. Do not demo."
+docs_site: false

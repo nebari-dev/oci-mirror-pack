@@ -8,11 +8,11 @@ Security fixes are made on `main` and shipped in the next release. Only the most
 
 Please do not report security vulnerabilities through public GitHub issues, pull requests, or discussions.
 
-Report them privately through GitHub's private vulnerability reporting: [open a new advisory](https://github.com/nebari-dev/software-pack-template/security/advisories/new). Only the maintainers can see the report.
+Report them privately through GitHub's private vulnerability reporting: [open a new advisory](https://github.com/nebari-dev/oci-mirror-pack/security/advisories/new). Only the maintainers can see the report.
 
 Please include as much of the following as you can:
 
-- The version of this template you are running, and where it is deployed
+- The version of this pack you are running, and where it is deployed
 - Steps to reproduce, or a proof of concept
 - The impact as you understand it, including what an attacker would need to exploit it
 
@@ -26,10 +26,10 @@ Please give us a reasonable chance to release a fix before disclosing the issue 
 
 In scope:
 
-- The template's chart, workflows, and default configuration that new packs inherit
+- This pack's chart, workflows, and default configuration
 
 Out of scope here:
 
-- Vulnerabilities in a pack generated from this template; report those to that pack's repository
+- Vulnerabilities in CNCF Distribution (`registry:3`) itself; report those to [distribution/distribution](https://github.com/distribution/distribution/security)
 - Vulnerabilities in the Nebari platform itself; report those to [Nebari Infrastructure Core](https://github.com/nebari-dev/nebari-infrastructure-core/security/advisories/new) or [nebari-operator](https://github.com/nebari-dev/nebari-operator/security/advisories/new)
 - Issues that require an attacker to already hold cluster-admin or cloud-account administrator credentials

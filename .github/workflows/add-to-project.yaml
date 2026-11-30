@@ -8,10 +8,13 @@ on:
 
 jobs:
   add-to-project:
+    # Disabled until the secret ADD_TO_PROJECT_PAT is set for this repo; without it
+    # every issue and PR fails this job. Until then, add items to the board by hand.
+    if: false
     runs-on: ubuntu-latest
     steps:
       # https://github.com/actions/add-to-project/releases/tag/v2.0.0
       - uses: actions/add-to-project@5afcf98fcd03f1c2f92c3c83f58ae24323cc57fd
         with:
-          project-url: ${{ vars.PROJECT_BOARD_URL }}
+          project-url: https://github.com/orgs/nebari-dev/projects/22
           github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}

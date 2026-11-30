@@ -2,9 +2,19 @@
 
 Patterns this pack follows, confirmed by the owner. Each entry names its source so it can be re-checked.
 
+### Deterministic renders: no `lookup` or random functions in templates
+
+Chart templates render identically on every run, so they never call `lookup`, `randAlphaNum` or similar. Argo CD renders with `helm template`, and anything random or looked up changes on every sync. `chart/tests/deterministic.sh` renders twice and diffs.
+
+**Source:** mem0-pack `docs/architecture/patterns.md`, mem0-pack `chart/tests/deterministic.sh`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-oci-mirror-pack-design.md)
+
 ### One `callers[]` list drives the server's NetworkPolicy ingress
 
 Each `callers[]` entry names a `namespace` and an optional `podSelector`; the server's NetworkPolicy admits the mirror port from each one. At least one caller is required when the policy is enabled. That rule is checked in the templates, not the schema, so a bare `helm lint` passes.
+
+This pack's entries differ from mem0-pack's (spec Deviations): no `serviceAccount`, because there is no Secret to grant, and `podSelector` is optional, because the main caller is a whole app namespace.
 
 **Source:** mem0-pack `chart/templates/networkpolicy.yaml`, mem0-pack `docs/architecture/contracts.md` ("Chart values callers list")
 

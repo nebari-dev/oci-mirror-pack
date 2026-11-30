@@ -56,5 +56,15 @@ helm template test chart/ | kubeconform -strict -ignore-missing-schemas -summary
 helm unittest chart/                             # needs the helm-unittest plugin (v1.2.1 in CI)
 ```
 
-Third-party actions are pinned to a full commit SHA with a version comment.
+Third-party actions are pinned to a full commit SHA with a version comment. Every container image in
+the chart and in tests is pinned by digest. Every binary a workflow or script downloads is checked
+against a pinned sha256 before use (see the kubeconform step in `lint.yaml`). One accepted exception:
+the helm-unittest plugin is installed by version tag with `--verify=false` (as mem0-pack does); its
+install script checks the binary only against the checksum file from the same release.
+
+There is deliberately no `release.yaml` yet: `pack-release.yaml@v1` releases on any change to
+`chart/Chart.yaml` on `main`, so the release workflow is added only when the chart is ready to
+publish (plan Slice 6). The template's own release, image and docs workflows were disabled in the
+repo's Actions settings after repo creation fired a stray template release.
+
 New chart checks go in `lint.yaml` (static) or `test.yaml` (unit) and in this section.

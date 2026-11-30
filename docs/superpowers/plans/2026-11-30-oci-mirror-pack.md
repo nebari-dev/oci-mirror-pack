@@ -111,12 +111,13 @@ CI: pending on the PR.
 ### Task 2: CI workflows for lint and unit tests
 
 **Files:**
-- Modify: `.github/workflows/lint.yaml`, `.github/workflows/test.yaml`, `.github/workflows/add-to-project.yaml`, `.github/workflows/release.yaml`
+- Modify: `.github/workflows/lint.yaml`, `.github/workflows/test.yaml`, `.github/workflows/add-to-project.yaml`
+- Delete: `.github/workflows/release.yaml` (the template's; this pack's is added in Task 11)
 - Create: `chart/tests/deterministic.sh` (copy mem0-pack's, chart path unchanged)
 
 - [ ] **Step 1:** `lint.yaml` runs, in order: leftovers check, `check-pack-metadata.sh`, workflow schema check, `helm lint chart/`, `bash chart/tests/deterministic.sh`, `helm template test chart/ | kubeconform -strict -ignore-missing-schemas -summary`. Copy action pins and tool install steps from mem0-pack's `lint.yaml`.
 - [ ] **Step 2:** `test.yaml` runs `helm unittest chart/` (helm-unittest v1.2.1). With no suites yet it must still pass.
-- [ ] **Step 3:** `release.yaml` calls `nebari-dev/.github/.github/workflows/pack-release.yaml@v1` with `chart-path: chart`, `chart-name: nebari-oci-mirror`, no `tag-paths`, triggered on `chart/Chart.yaml` changes on `main`. `add-to-project.yaml` targets `https://github.com/orgs/nebari-dev/projects/22`.
+- [ ] **Step 3:** No `release.yaml` in this slice: `pack-release.yaml@v1` releases on any `chart/Chart.yaml` change on `main`, so it would publish an incomplete chart at every merge. It is added in Task 11. `add-to-project.yaml` targets `https://github.com/orgs/nebari-dev/projects/22`.
 - [ ] **Step 4:** Run every Validation row locally. Expected as in the table.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
@@ -332,7 +333,8 @@ CI: pending on the PR.
 
 **Files:**
 - Create: `README.md` (replace), `examples/nebari-values.yaml`, `examples/argocd-app.yaml`, `chart/tests/values-wiring.sh` (from mem0-pack)
-- Modify: `chart/Chart.yaml` (version `0.1.0-alpha.1`), `.github/workflows/test.yaml` (add wiring check), `AGENTS.md`
+- Create: `.github/workflows/release.yaml`: calls `nebari-dev/.github/.github/workflows/pack-release.yaml@v1` with `chart-path: chart`, `chart-name: nebari-oci-mirror`, no `tag-paths`, `secrets: NEBARI_HELM_REPO_TOKEN`, triggered on `chart/Chart.yaml` changes on `main`. Ask Chuck before merging the PR that adds it: that merge publishes the first release.
+- Modify: `chart/Chart.yaml` (version `0.1.0-alpha.1`), `.github/workflows/test.yaml` (add wiring check), `AGENTS.md` (drop the "no release workflow yet" note)
 
 - [ ] **Step 1:** Add `values-wiring.sh` and the test step; run: FAIL (README has no values table).
 - [ ] **Step 2:** Write the README sections the spec's Decided design item 6 lists, in that order, plus the S3 requirements for each auth mode (bucket policy actions `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`, `s3:ListBucketMultipartUploads`, `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts`; the Pod Identity association for ServiceAccount `<fullname>`), and the EKS NetworkPolicy note (VPC CNI policy agent, NIC #801). `examples/nebari-values.yaml`: S3 with `podIdentity`, callers `javo-apps` and Nebi's namespace. `examples/argocd-app.yaml` as mem0-pack's.

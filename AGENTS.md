@@ -30,7 +30,7 @@ their workflows have been removed.
 - No client writes: proxy mode refuses uploads, mounts and deletes. Do not add credentials or a
   push path.
 - Exactly one replica, strategy `Recreate`. Distribution's proxy TTL keeps its schedule in
-  `<storage root>/scheduler-state.json` and rewrites the whole file every 5 s, so two instances
+  `<storage root>/scheduler-state.json` and rewrites the whole file every 5 s while it changes, so two instances
   sharing a storage location overwrite each other's schedule. Do not add a `replicas` value or a
   PodDisruptionBudget.
 - TLS comes from NIC's `nebari-ca-issuer`; clients trust it through `nebari-trust-bundle`. Do not
@@ -86,7 +86,7 @@ install script checks the binary only against the checksum file from the same re
 
 There is deliberately no `release.yaml` yet: `pack-release.yaml@v1` releases on any change to
 `chart/Chart.yaml` on `main`, so the release workflow is added only when the chart is ready to
-publish (plan Slice 6). The template's own release, image and docs workflows were disabled in the
+publish (plan Slice 7). The template's own release, image and docs workflows were disabled in the
 repo's Actions settings after repo creation fired a stray template release.
 
 New chart checks go in `lint.yaml` (static) or `test.yaml` (unit) and in this section.

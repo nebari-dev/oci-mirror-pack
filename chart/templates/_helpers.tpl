@@ -106,6 +106,9 @@ log:
   formatter: json
 http:
   addr: :5000
+  # Install a SIGTERM handler: drain, then shut down, which saves the TTL
+  # schedule (scheduler-state.json). Below the pod's 30 s grace period.
+  draintimeout: 10s
   tls:
     certificate: /etc/distribution/tls/tls.crt
     key: /etc/distribution/tls/tls.key

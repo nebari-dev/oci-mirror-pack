@@ -287,8 +287,9 @@ case_ttl_expiry() {
   local entry dgst rc=0 logs
   local before
   before=$(helm --kube-context "$CONTEXT" -n "$NAMESPACE" get values "$RELEASE" -o json | jq -r '.cache.ttl // empty')
-  set_ttl 1m || { echo "could not set a 1-minute ttl"; return 1; }
-  if ! reset_storage; then
+  if ! set_ttl 1m; then
+    echo "could not set a 1-minute ttl"; rc=1
+  elif ! reset_storage; then
     echo "could not empty the cache"; rc=1
   elif ! pixi_install client-a "$WORKER1" "[\"$M\"]"; then
     echo "install through the mirror failed"; rc=1
@@ -311,7 +312,7 @@ case_ttl_expiry() {
       grep -q "Deleting blob" <<<"$logs" || { echo "the registry did not log a TTL deletion"; rc=1; }
     fi
   fi
-  set_ttl "${before:-168h}" || { echo "could not restore the ttl"; rc=1; }
+  set_ttl "${before:-$(yq '.cache.ttl' "$ROOT/chart/values.yaml")}" || { echo "could not restore the ttl"; rc=1; }
   return $rc
 }
 
@@ -343,6 +344,7 @@ case_missing_upstream() {
 case_push_refused() {
   local before after out tz="${FIXTURE_BLOBS[1]#* }"
   before=$(count_stored) || { echo "could not count stored files"; return 1; }
+  [ "$before" -gt 0 ] || { echo "nothing stored to protect; run cold first"; return 1; }
   out=$(registry_request POST /v2/channel-mirrors/conda-forge/noarch/tzdata/blobs/uploads/)
   log "upload: $out"
   case "$out" in 2*) echo "upload was accepted: $out"; return 1 ;; esac
@@ -351,6 +353,12 @@ case_push_refused() {
   log "delete: $out"
   case "$out" in 2*) echo "delete was accepted: $out"; return 1 ;; esac
   grep -q UNSUPPORTED <<<"$out" || { echo "delete not refused as UNSUPPORTED: $out"; return 1; }
+  # Tag deletes: with storage.delete on, proxy mode's isCache check is the only
+  # guard left (registry/handlers/manifests.go:440-443).
+  out=$(registry_request DELETE "/v2/channel-mirrors/conda-forge/noarch/tzdata/manifests/2026e-h5d301ff_0")
+  log "tag delete: $out"
+  case "$out" in 2*) echo "tag delete was accepted: $out"; return 1 ;; esac
+  grep -q UNSUPPORTED <<<"$out" || { echo "tag delete not refused as UNSUPPORTED: $out"; return 1; }
   # Proxy mode must refuse blob deletes through the API.
   out=$(registry_request DELETE "/v2/channel-mirrors/conda-forge/noarch/tzdata/blobs/sha256:${tz}")
   log "blob delete: $out"
@@ -439,7 +447,9 @@ case_cert_renewal() {
   pixi_install client-a "$WORKER1" "[\"$M\"]" || { echo "install after renewal failed"; return 1; }
 }
 
-ALL_CASES=(cold warm expired ttl-expiry mirror-down missing-upstream push-refused netpol cert-renewal)
+# ttl-expiry runs after push-refused: it leaves storage empty, and push-refused's
+# "nothing changed" check needs stored content to mean anything.
+ALL_CASES=(cold warm expired mirror-down missing-upstream push-refused ttl-expiry netpol cert-renewal)
 cases=("$@")
 [ ${#cases[@]} -gt 0 ] || cases=("${ALL_CASES[@]}")
 

@@ -76,3 +76,10 @@ tests:
       storage.s3.existingSecret: s3-keys
     asserts:
       - notMatchRegex: {path: 'data["config.yml"]', pattern: '(?i)accesskey|secretkey'}
+
+  - it: shuts down gracefully on SIGTERM so the ttl schedule is saved
+    # Without draintimeout the registry installs no SIGTERM handler and the TTL
+    # scheduler never writes its final state (registry/registry.go:324-326).
+    values: [required-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  draintimeout: 10s$'}

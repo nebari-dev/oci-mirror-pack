@@ -48,15 +48,16 @@ blob_key() { echo "docker/registry/v2/blobs/sha256/${1:0:2}/$1/data"; }
 reg_exec() { k -n "$NAMESPACE" exec "$(registry_pod)" -c registry -- "$@"; }
 s3() { k -n s3 exec deploy/s3-client -- aws "$@"; }
 
-# Count stored objects. Fails unless it got a number: an empty result must
+# Count stored content under docker/ (the TTL scheduler keeps its state file,
+# scheduler-state.json, at the storage root). Fails unless it got a number: an empty result must
 # never compare equal to another empty result.
 count_stored() {
   local n
   if [ "$STORAGE" = s3 ]; then
     # SeaweedFS omits KeyCount for an empty prefix, so count Contents instead.
-    n=$(s3 s3api list-objects-v2 --bucket "$S3_BUCKET" --prefix "$S3_PREFIX/" --query 'length(Contents || `[]`)' --output text) || return 1
+    n=$(s3 s3api list-objects-v2 --bucket "$S3_BUCKET" --prefix "$S3_PREFIX/docker/" --query 'length(Contents || `[]`)' --output text) || return 1
   else
-    n=$(reg_exec sh -c "find $FS_ROOT -type f 2>/dev/null | wc -l") || return 1
+    n=$(reg_exec sh -c "find $FS_ROOT/docker -type f 2>/dev/null | wc -l") || return 1
   fi
   n="${n//[[:space:]]/}"
   [[ "$n" =~ ^[0-9]+$ ]] || return 1
@@ -71,7 +72,7 @@ blob_stored() {
   fi
 }
 
-# Delete one blob's data and leave its link, as age-based cleanup does.
+# Delete one blob's data and leave its link (data lost or wiped by hand).
 delete_blob_data() {
   if [ "$STORAGE" = s3 ]; then
     s3 s3 rm "s3://$S3_BUCKET/$S3_PREFIX/$(blob_key "$1")" >&2
@@ -86,7 +87,7 @@ delete_blob_data() {
 reset_storage() {
   restore_registry_egress || return 1
   if [ "$STORAGE" = s3 ]; then
-    s3 s3 rm "s3://$S3_BUCKET/$S3_PREFIX/" --recursive >/dev/null || return 1
+    s3 s3 rm "s3://$S3_BUCKET/$S3_PREFIX/docker/" --recursive >/dev/null || return 1
   else
     reg_exec rm -rf "$FS_ROOT/docker" || return 1
   fi
@@ -257,7 +258,7 @@ case_warm() {
   return $rc
 }
 
-# Expired: blob data removed by age (sidecar or bucket lifecycle rule) leaves
+# Expired: blob data removed out of band (lost, or wiped by hand) leaves
 # its link behind; the next install through the mirror alone re-fetches it.
 case_expired() {
   local entry dgst
@@ -273,20 +274,46 @@ case_expired() {
   done
 }
 
-# Cleanup (filesystem): the sidecar deletes blob data older than maxAgeMinutes
-# (ci-values sets a 1-minute sweep). Age one blob 30 days; the other stays.
-case_cleanup() {
-  if [ "$STORAGE" != filesystem ]; then echo "SKIP: S3 storage is bounded by a bucket lifecycle rule"; return 3; fi
-  local old="${FIXTURE_BLOBS[0]#* }" fresh="${FIXTURE_BLOBS[1]#* }"
-  blob_stored "$old" && blob_stored "$fresh" || { echo "run cold first"; return 1; }
-  reg_exec touch -d "$(date -u -d '30 days ago' '+%Y-%m-%d %H:%M:%S')" "$FS_ROOT/$(blob_key "$old")" \
-    || { echo "could not age $old"; return 1; }
-  for _ in $(seq 36); do
-    blob_stored "$old" || break
-    sleep 5
-  done
-  ! blob_stored "$old" || { echo "the sidecar did not delete the aged blob within 3 minutes"; return 1; }
-  blob_stored "$fresh" || { echo "the sidecar deleted a fresh blob"; return 1; }
+# set_ttl <duration>: change cache.ttl with helm upgrade (rolls the registry pod).
+set_ttl() {
+  helm --kube-context "$CONTEXT" -n "$NAMESPACE" upgrade "$RELEASE" "$ROOT/chart" \
+    --reuse-values --set-string "cache.ttl=$1" --wait --timeout 5m >/dev/null
+}
+
+# TTL expiry: with a 1-minute ttl, Distribution deletes a fetched blob's data
+# by itself (blobs.Delete then RemoveBlob, registry/proxy/proxyregistry.go:83-91),
+# on both backends, and logs it. Restores the ttl afterwards.
+case_ttl_expiry() {
+  local entry dgst rc=0 logs
+  local before
+  before=$(helm --kube-context "$CONTEXT" -n "$NAMESPACE" get values "$RELEASE" -o json | jq -r '.cache.ttl // empty')
+  if ! set_ttl 1m; then
+    echo "could not set a 1-minute ttl"; rc=1
+  elif ! reset_storage; then
+    echo "could not empty the cache"; rc=1
+  elif ! pixi_install client-a "$WORKER1" "[\"$M\"]"; then
+    echo "install through the mirror failed"; rc=1
+  else
+    for entry in "${FIXTURE_BLOBS[@]}"; do
+      blob_stored "${entry#* }" || { echo "${entry#* } was not stored"; rc=1; }
+    done
+    if [ $rc -eq 0 ]; then
+      for _ in $(seq 36); do
+        local left=0
+        for entry in "${FIXTURE_BLOBS[@]}"; do blob_stored "${entry#* }" && left=$((left + 1)); done
+        [ "$left" -eq 0 ] && break
+        sleep 5
+      done
+      for entry in "${FIXTURE_BLOBS[@]}"; do
+        dgst="${entry#* }"
+        ! blob_stored "$dgst" || { echo "blob $dgst still stored 3 minutes after a 1-minute ttl"; rc=1; }
+      done
+      logs=$(registry_logs)
+      grep -q "Deleting blob" <<<"$logs" || { echo "the registry did not log a TTL deletion"; rc=1; }
+    fi
+  fi
+  set_ttl "${before:-$(yq '.cache.ttl' "$ROOT/chart/values.yaml")}" || { echo "could not restore the ttl"; rc=1; }
+  return $rc
 }
 
 case_mirror_down() {
@@ -317,6 +344,7 @@ case_missing_upstream() {
 case_push_refused() {
   local before after out tz="${FIXTURE_BLOBS[1]#* }"
   before=$(count_stored) || { echo "could not count stored files"; return 1; }
+  [ "$before" -gt 0 ] || { echo "nothing stored to protect; run cold first"; return 1; }
   out=$(registry_request POST /v2/channel-mirrors/conda-forge/noarch/tzdata/blobs/uploads/)
   log "upload: $out"
   case "$out" in 2*) echo "upload was accepted: $out"; return 1 ;; esac
@@ -325,6 +353,12 @@ case_push_refused() {
   log "delete: $out"
   case "$out" in 2*) echo "delete was accepted: $out"; return 1 ;; esac
   grep -q UNSUPPORTED <<<"$out" || { echo "delete not refused as UNSUPPORTED: $out"; return 1; }
+  # Tag deletes: with storage.delete on, proxy mode's isCache check is the only
+  # guard left (registry/handlers/manifests.go:440-443).
+  out=$(registry_request DELETE "/v2/channel-mirrors/conda-forge/noarch/tzdata/manifests/2026e-h5d301ff_0")
+  log "tag delete: $out"
+  case "$out" in 2*) echo "tag delete was accepted: $out"; return 1 ;; esac
+  grep -q UNSUPPORTED <<<"$out" || { echo "tag delete not refused as UNSUPPORTED: $out"; return 1; }
   # Proxy mode must refuse blob deletes through the API.
   out=$(registry_request DELETE "/v2/channel-mirrors/conda-forge/noarch/tzdata/blobs/sha256:${tz}")
   log "blob delete: $out"
@@ -413,7 +447,9 @@ case_cert_renewal() {
   pixi_install client-a "$WORKER1" "[\"$M\"]" || { echo "install after renewal failed"; return 1; }
 }
 
-ALL_CASES=(cold warm expired cleanup mirror-down missing-upstream push-refused netpol cert-renewal)
+# ttl-expiry runs after push-refused: it leaves storage empty, and push-refused's
+# "nothing changed" check needs stored content to mean anything.
+ALL_CASES=(cold warm expired mirror-down missing-upstream push-refused ttl-expiry netpol cert-renewal)
 cases=("$@")
 [ ${#cases[@]} -gt 0 ] || cases=("${ALL_CASES[@]}")
 

@@ -29,9 +29,10 @@ their workflows have been removed.
   upstreams for the same path.
 - No client writes: proxy mode refuses uploads, mounts and deletes. Do not add credentials or a
   push path.
-- Exactly one replica, strategy `Recreate`. The filesystem PVC is ReadWriteOnce, and more than one
-  instance per storage location has not been tested (the proxy TTL, whose state file made it unsafe,
-  is off). Do not add a `replicas` value or a PodDisruptionBudget without testing that first.
+- Exactly one replica, strategy `Recreate`. Distribution's proxy TTL keeps its schedule in
+  `<storage root>/scheduler-state.json` and rewrites the whole file every 5 s while it changes, so two instances
+  sharing a storage location overwrite each other's schedule. Do not add a `replicas` value or a
+  PodDisruptionBudget.
 - TLS comes from NIC's `nebari-ca-issuer`; clients trust it through `nebari-trust-bundle`. Do not
   add a pack-owned CA.
 - The mirror is an internal service with no user-facing route: `nebariapp_integration: none`.
@@ -74,8 +75,8 @@ KEEP_CLUSTER=1 bash tests/e2e/kind-e2e.sh   # full run, but leave the cluster up
 STORAGE=filesystem|s3                    # storage backend for up (default filesystem); s3 adds a test SeaweedFS
 ```
 
-The cases (`run.sh`) are the spec's journeys: `cold`, `warm`, `expired`, `cleanup` (filesystem only),
-`mirror-down`, `missing-upstream`, `push-refused`, `netpol`, `cert-renewal`. `warm`, `expired` and `cleanup` need `cold` first; `cert-renewal` restarts the registry, so it runs last. `dev/Makefile` wraps them (`kind-up`, `e2e`, `down`).
+The cases (`run.sh`) are the spec's journeys: `cold`, `warm`, `expired`, `ttl-expiry`,
+`mirror-down`, `missing-upstream`, `push-refused`, `netpol`, `cert-renewal`. `warm` and `expired` need `cold` first; `cert-renewal` restarts the registry, so it runs last. `dev/Makefile` wraps them (`kind-up`, `e2e`, `down`).
 
 Third-party actions are pinned to a full commit SHA with a version comment. Every container image in
 the chart and in tests is pinned by digest. Every binary a workflow or script downloads is checked
@@ -85,7 +86,7 @@ install script checks the binary only against the checksum file from the same re
 
 There is deliberately no `release.yaml` yet: `pack-release.yaml@v1` releases on any change to
 `chart/Chart.yaml` on `main`, so the release workflow is added only when the chart is ready to
-publish (plan Slice 6). The template's own release, image and docs workflows were disabled in the
+publish (plan Slice 7). The template's own release, image and docs workflows were disabled in the
 repo's Actions settings after repo creation fired a stray template release.
 
 New chart checks go in `lint.yaml` (static) or `test.yaml` (unit) and in this section.

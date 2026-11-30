@@ -172,39 +172,13 @@ tests:
       - failedTemplate:
           errorPattern: storage.s3.existingSecret is required
 
-  - it: runs an age-based cleanup sidecar for filesystem storage
+  - it: runs only the registry container on filesystem storage
     template: templates/deployment.yaml
     values: [required-values.yaml]
     asserts:
-      - equal: {path: 'spec.template.spec.containers[1].name', value: cleanup}
-      - matchRegex:
-          path: spec.template.spec.containers[1].image
-          pattern: ^docker\.io/library/registry:3\.1\.2@sha256:[0-9a-f]{64}$
-      - equal:
-          path: spec.template.spec.containers[1].command
-          value:
-            - /bin/sh
-            - -c
-            - trap 'exit 0' TERM; while true; do if [ -d /var/lib/registry/docker/registry/v2/blobs ]; then find /var/lib/registry/docker/registry/v2/blobs -type f -name data -mmin +10080 -delete; fi; sleep 3600 & wait $!; done
-      - contains:
-          path: spec.template.spec.containers[1].volumeMounts
-          content: {name: data, mountPath: /var/lib/registry}
-      - equal: {path: 'spec.template.spec.containers[1].securityContext.readOnlyRootFilesystem', value: true}
-      - equal: {path: 'spec.template.spec.containers[1].securityContext.runAsUser', value: 65532}
-      - equal: {path: 'spec.template.spec.containers[1].securityContext.capabilities.drop', value: [ALL]}
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
 
-  - it: takes the cleanup age and interval from values
-    template: templates/deployment.yaml
-    values: [required-values.yaml]
-    set:
-      cache.cleanup.maxAgeMinutes: 60
-      cache.cleanup.intervalMinutes: 1
-    asserts:
-      - equal:
-          path: spec.template.spec.containers[1].command[2]
-          value: trap 'exit 0' TERM; while true; do if [ -d /var/lib/registry/docker/registry/v2/blobs ]; then find /var/lib/registry/docker/registry/v2/blobs -type f -name data -mmin +60 -delete; fi; sleep 60 & wait $!; done
-
-  - it: runs no cleanup sidecar for s3 storage
+  - it: runs only the registry container on s3 storage
     template: templates/deployment.yaml
     values: [s3-values.yaml]
     asserts:
@@ -231,15 +205,6 @@ tests:
       - failedTemplate:
           errorPattern: storage.s3.region is required
 
-  - it: takes the cleanup sidecar's resources from values
-    template: templates/deployment.yaml
-    values: [required-values.yaml]
-    set:
-      cache.cleanup.resources: {requests: {cpu: 1m, memory: 4Mi}, limits: {cpu: 50m, memory: 16Mi}}
-    asserts:
-      - equal:
-          path: spec.template.spec.containers[1].resources
-          value: {requests: {cpu: 1m, memory: 4Mi}, limits: {cpu: 50m, memory: 16Mi}}
 
   - it: requires at least one caller while the NetworkPolicy is on
     template: templates/deployment.yaml

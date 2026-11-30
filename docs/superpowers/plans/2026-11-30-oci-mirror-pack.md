@@ -42,7 +42,7 @@
 1. **Config change without a pod restart.** `helm upgrade` that changes `upstream.url` or `cache.ttl` must roll the pod; a reasonable admin expects the new setting live. Pinned by a `checksum/config` pod annotation test in Task 3.
 2. **Long release or namespace names.** The Service name, the Certificate's dnsNames and the NOTES client host must all use the same truncated fullname, or TLS fails with a name mismatch. Pinned in Task 3.
 3. **`cache.ttl` written as a bare number** (`ttl: 0` in YAML is an int). Distribution reads an int as nanoseconds. The schema must require a string matching a Go duration. Pinned in Task 2.
-4. **`rootDirectory` spelling and the lifecycle prefix.** The S3 driver trims slashes (`s3.go:1270-1272`), so `foo`, `/foo` and `/foo/` are the same prefix `foo/`; the schema still normalizes to `^/` with no trailing `/`, and the default helper produces `/<ns>/<release>`. The real hazard is documentation: an S3 lifecycle rule must use the key prefix without the leading slash, or it matches nothing. Pinned in Task 6 (schema) and the README (Task 12). (Corrected in PR #3 review.)
+4. **`rootDirectory` spelling and the lifecycle prefix.** The S3 driver trims slashes (`s3.go:1270-1272`), so `foo`, `/foo` and `/foo/` are the same prefix `foo/`; the schema still normalizes to `^/` with no trailing `/`, and the default helper produces `/<ns>/<release>`. (After the Slice 6 reversal no lifecycle rule is needed; an admin who adds one anyway must use the key prefix without the leading slash.) Pinned in Task 6 (schema) and the README (Task 14). (Corrected in PR #3 review.)
 5. **A caller entry with no `podSelector`** must admit the whole namespace, and `podSelector: {}` must mean the same. Pinned in Task 9.
 
 ---
@@ -55,10 +55,11 @@
 | 3 | S3 storage | oci-mirror-pack | oci-mirror-pack#3 | Slice 2 | 1, 2, 5 |
 | 4 | NetworkPolicy | oci-mirror-pack | oci-mirror-pack#4 | Slice 2 | 6 |
 | 5 | Certificate renewal restart | oci-mirror-pack | oci-mirror-pack#5 | Slice 2 | 7 |
-| 6 | Install docs, examples, first release and dashboard row | oci-mirror-pack, software-pack-dashboard | oci-mirror-pack#6, software-pack-dashboard#1 | Slice 3, Slice 4, Slice 5 | none (rationale: docs and release packaging; journeys are proven by slices 2-5 and 7) |
-| 7 | Verify on int-hub-test and hand off to Nebi | nic-test, nebi | nic-test#1, nebi#1 (issue) | Slice 6 | 8 |
+| 6 | Bound storage with the proxy TTL | oci-mirror-pack | oci-mirror-pack#7 | Slice 5 | none (rationale: replaces the storage-bounding mechanism; no journey's capability changes, the expiry e2e case proves the new mechanism) |
+| 7 | Install docs, examples, first release and dashboard row | oci-mirror-pack, software-pack-dashboard | oci-mirror-pack#6, software-pack-dashboard#30 | Slice 6 | none (rationale: docs and release packaging; journeys are proven by slices 2-6 and 8) |
+| 8 | Verify on int-hub-test and hand off to Nebi | nic-test, nebi | nic-test#1, nebi#1 (issue) | Slice 7 | 8 |
 
-Merge order: oci-mirror-pack#1 -> #2 -> #3 -> #4 -> #5 -> #6 -> software-pack-dashboard#1 -> nic-test#1. Slices 3, 4 and 5 touch different templates and may be reviewed in parallel but merge in order.
+Merge order: oci-mirror-pack#1 -> #2 -> #3 -> #4 -> #5 -> #7 -> #6 -> software-pack-dashboard#30 -> nic-test#1. Slices 3, 4 and 5 touch different templates and may be reviewed in parallel but merge in order.
 
 ---
 
@@ -112,12 +113,12 @@ CI: pending on the PR.
 
 **Files:**
 - Modify: `.github/workflows/lint.yaml`, `.github/workflows/test.yaml`, `.github/workflows/add-to-project.yaml`
-- Delete: `.github/workflows/release.yaml` (the template's; this pack's is added in Task 12)
+- Delete: `.github/workflows/release.yaml` (the template's; this pack's is added in Task 14)
 - Create: `chart/tests/deterministic.sh` (copy mem0-pack's, chart path unchanged)
 
 - [ ] **Step 1:** `lint.yaml` runs, in order: leftovers check, `check-pack-metadata.sh`, workflow schema check, `helm lint chart/`, `bash chart/tests/deterministic.sh`, `helm template test chart/ | kubeconform -strict -ignore-missing-schemas -summary`. Copy action pins and tool install steps from mem0-pack's `lint.yaml`.
 - [ ] **Step 2:** `test.yaml` runs `helm unittest chart/` (helm-unittest v1.2.1). With no suites yet it must still pass.
-- [ ] **Step 3:** No `release.yaml` in this slice: `pack-release.yaml@v1` releases on any `chart/Chart.yaml` change on `main`, so it would publish an incomplete chart at every merge. It is added in Task 12. `add-to-project.yaml` targets `https://github.com/orgs/nebari-dev/projects/22`.
+- [ ] **Step 3:** No `release.yaml` in this slice: `pack-release.yaml@v1` releases on any `chart/Chart.yaml` change on `main`, so it would publish an incomplete chart at every merge. It is added in Task 14. `add-to-project.yaml` targets `https://github.com/orgs/nebari-dev/projects/22`.
 - [ ] **Step 4:** Run every Validation row locally. Expected as in the table.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
@@ -382,14 +383,65 @@ CI: pending on the PR.
 
 ---
 
-## Slice 6: Install docs, examples, first release and dashboard row
+## Slice 6: Bound storage with the proxy TTL
+**Goal:** Cached content expires through Distribution's proxy TTL, which deletes the blob data itself, so storage stays bounded on every backend with no admin lifecycle rule, proven by an e2e case.
+**Repos / branches:** oci-mirror-pack: `feat/proxy-ttl` (base: main)
+**PRs:** oci-mirror-pack#7 "Bound storage with the proxy TTL"
+**Depends on:** Slice 5
+**Contracts touched:** Chart values, Storage layout, Mirror endpoint, Distribution TTL expiry
+**Docs updated:** docs/architecture/contracts.md, docs/superpowers/specs/2026-11-30-oci-mirror-pack-design.md, AGENTS.md
+**Advances journeys:** none (rationale: replaces the storage-bounding mechanism; no journey's capability changes, the expiry e2e case proves the new mechanism)
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `helm unittest chart/` | pass |
+| e2e fs | `STORAGE=filesystem bash tests/e2e/kind-e2e.sh` | every case PASS, including `ttl-expiry` |
+| e2e s3 | `STORAGE=s3 bash tests/e2e/kind-e2e.sh` | every case PASS, including `ttl-expiry` |
+| CI | e2e matrix | green |
+
+**Evidence:** (local, 2026-11-30, fresh cluster per backend)
+```text
+== unit      helm unittest chart/: 70 tests pass; config-rollout (upstream.url, cache.ttl), deterministic: pass
+== e2e fs    rc=0: PASS cold warm expired ttl-expiry mirror-down missing-upstream push-refused netpol cert-renewal
+== e2e s3    rc=0: PASS cold warm expired ttl-expiry mirror-down missing-upstream push-refused netpol cert-renewal
+```
+CI: pending on the PR.
+
+Amendment (2026-11-30, PR #6 docs check): the PR #2 review's claim that TTL expiry frees no storage was wrong. The expiry callback calls `blobs.Delete` (link) and then `v.RemoveBlob` (`registry/proxy/proxyregistry.go:83-91`), which deletes the blob data (`registry/storage/vacuum.go:32-50`). Chuck chose to switch back to the proxy TTL (option B) and to prove expiry with an e2e case.
+
+### Task 12: Proxy TTL in the chart
+
+**Files:**
+- Modify: `chart/templates/_helpers.tpl` (`.config`, drop `.cleanupCommand`), `chart/templates/deployment.yaml` (drop the `cleanup` sidecar), `chart/values.yaml`, `chart/values.schema.json`, `chart/tests/config-rollout.sh`
+- Test: `chart/tests/configmap_test.yaml`, `chart/tests/deployment_test.yaml`, `chart/tests/schema_test.yaml`
+
+**Interfaces:**
+- Produces: value `cache.ttl` (quoted Go duration, default `"168h"`, `"0"` never expires), replacing `cache.cleanup.*`.
+
+- [ ] **Step 1: Failing tests.** configmap: `proxy.ttl` follows `cache.ttl` (default `"168h"`); `storage.delete.enabled: true` (expiry deletes need it); still no `storage.cache` section. deployment: one container only, on both backends. schema: `cache.ttl` must be a quoted Go duration (bare number and `7d` rejected); `cache.cleanup` rejected.
+- [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS. `config-rollout.sh` checks `cache.ttl` changes roll the pod.
+
+### Task 13: ttl-expiry journey
+
+**Files:**
+- Modify: `tests/e2e/run.sh`, `tests/e2e/ci-values.yaml`, `AGENTS.md`, `docs/architecture/contracts.md`, the spec
+
+- [ ] **Step 1:** Storage counts and resets look only under `docker/` (the scheduler keeps `scheduler-state.json` at the storage root).
+- [ ] **Step 2:** `ttl-expiry` case (both backends): `helm upgrade --reuse-values --set cache.ttl=1m` (rolls the pod), empty the cache, install through the mirror alone, check each fixture blob is stored, wait up to 3 minutes, check each blob's data is gone and the registry logged `Deleting blob`; then restore `cache.ttl`. Replaces `cleanup`. `expired` (data deleted out of band is re-fetched) stays.
+- [ ] **Step 3:** Contracts: Chart values (`cache.ttl`), Storage layout, Mirror endpoint (expiry), and an implicit row "Distribution TTL expiry" (`blobs.Delete` then `RemoveBlob`; skipped if the link is already gone) verified by `ttl-expiry`; remove the "blob layout and re-fetch" row's cleanup consumers. Spec: record the reversal.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+---
+
+## Slice 7: Install docs, examples, first release and dashboard row
 **Goal:** An admin can install the pack from the README and the examples, the first prerelease chart is published, and the dashboard lists the pack.
 **Repos / branches:** oci-mirror-pack: `docs/install-guide` (base: main); software-pack-dashboard: `add-oci-mirror-pack` (base: main)
-**PRs:** oci-mirror-pack#6 "Install guide, examples and first release"; software-pack-dashboard#1 "Add oci-mirror-pack"
-**Depends on:** Slice 3, Slice 4, Slice 5
+**PRs:** oci-mirror-pack#6 "Install guide, examples and first release"; software-pack-dashboard#30 "Track oci-mirror-pack"
+**Depends on:** Slice 6
 **Contracts touched:** pixi mirrors entry
 **Docs updated:** README.md, examples/nebari-values.yaml, examples/argocd-app.yaml, docs/architecture/contracts.md
-**Advances journeys:** none (rationale: docs and release packaging; journeys are proven by slices 2-5 and 7)
+**Advances journeys:** none (rationale: docs and release packaging; journeys are proven by slices 2-6 and 8)
 **Validation:**
 | Step | Command / action | Expected |
 |---|---|---|
@@ -398,7 +450,7 @@ CI: pending on the PR.
 | release | after merge, `gh release view nebari-oci-mirror-0.1.0-alpha.1 -R nebari-dev/oci-mirror-pack` | prerelease exists; helm-repository PR opened |
 | dashboard | dashboard repo's own CI | green |
 
-### Task 12: README, examples and wiring check
+### Task 14: README, examples and wiring check
 
 **Files:**
 - Create: `README.md` (replace), `examples/nebari-values.yaml`, `examples/argocd-app.yaml`, `chart/tests/values-wiring.sh` (from mem0-pack)
@@ -406,10 +458,10 @@ CI: pending on the PR.
 - Modify: `chart/Chart.yaml` (version `0.1.0-alpha.1`), `.github/workflows/test.yaml` (add wiring check), `AGENTS.md` (drop the "no release workflow yet" note)
 
 - [ ] **Step 1:** Add `values-wiring.sh` and the test step; run: FAIL (README has no values table).
-- [ ] **Step 2:** Write the README sections the spec's Decided design item 6 lists, in that order, plus the S3 requirements for each auth mode (bucket policy actions `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`, `s3:ListBucketMultipartUploads`, `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts`; the Pod Identity association for ServiceAccount `<fullname>`), and the EKS NetworkPolicy note (VPC CNI policy agent, NIC #801), and the egress notes from PR #4 review: a narrowed `upstreamCIDRs` must cover the blob redirect host (`pkg-containers.githubusercontent.com`, GitHub `web` meta ranges, not `packages`), and private STS/S3 interface endpoints, private S3-compatible stores and HTTPS proxies need `networkPolicy.egress.extra`; the policy covers the Pod Identity agent on IPv4 and IPv6, and the upstream rule is IPv4 only. Also: `storage.s3.region` is always required (any value for S3-compatible stores), and on AWS without `regionEndpoint` the region must be one aws-sdk-go v1.55.5 knows (newer regions such as `mx-central-1` need `regionEndpoint` set to the regional S3 endpoint). The S3 lifecycle rule that bounds storage: expire objects under `<rootDirectory without the leading slash>/docker/registry/v2/blobs/` after `cache.cleanup.maxAgeMinutes` rounded up to days, with an example for AWS (`aws s3api put-bucket-lifecycle-configuration`) and, for S3-compatible stores such as Hetzner Object Storage, a note based on checking that provider's docs for lifecycle expiration support (say plainly if one lacks it: storage then grows until wiped by hand). `examples/nebari-values.yaml`: S3 with `podIdentity`, callers `javo-apps` and Nebi's namespace. `examples/argocd-app.yaml` as mem0-pack's.
+- [ ] **Step 2:** Write the README sections the spec's Decided design item 6 lists, in that order, plus the S3 requirements for each auth mode (bucket policy actions `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`, `s3:ListBucketMultipartUploads`, `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts`; the Pod Identity association for ServiceAccount `<fullname>`), and the EKS NetworkPolicy note (VPC CNI policy agent, NIC #801), and the egress notes from PR #4 review: a narrowed `upstreamCIDRs` must cover the blob redirect host (`pkg-containers.githubusercontent.com`, GitHub `web` meta ranges, not `packages`), and private STS/S3 interface endpoints, private S3-compatible stores and HTTPS proxies need `networkPolicy.egress.extra`; the policy covers the Pod Identity agent on IPv4 and IPv6, and the upstream rule is IPv4 only. Also: `storage.s3.region` is always required (any value for S3-compatible stores), and on AWS without `regionEndpoint` the region must be one aws-sdk-go v1.55.5 knows (newer regions such as `mx-central-1` need `regionEndpoint` set to the regional S3 endpoint). Storage bounding (after the Slice 6 reversal): `cache.ttl` (default 7 days) expires cached blobs and Distribution deletes their data on every backend, so no lifecycle rule is needed; one release per storage location, because of `scheduler-state.json`. Also the PR #6 docs-check fixes: "late" packages get 404 from the registry (fallback on 404 not verified; say so), drop the unmeasured "15 s", scope "cannot alter installs" to lockfile installs, complete the Pod Identity (agent add-on, trust policy) and IRSA (audience condition) steps, and restrict `workflow_dispatch` to `main`. `examples/nebari-values.yaml`: S3 with `podIdentity`, callers `javo-apps` and Nebi's namespace. `examples/argocd-app.yaml` as mem0-pack's.
 - [ ] **Step 3:** Run wiring and lint: PASS.
 
-### Task 13: Dashboard row
+### Task 15: Dashboard row
 
 **Files:**
 - Modify: in `nebari-dev/software-pack-dashboard`, the pack list file its README names
@@ -420,11 +472,11 @@ CI: pending on the PR.
 
 ---
 
-## Slice 7: Verify on int-hub-test and hand off to Nebi
+## Slice 8: Verify on int-hub-test and hand off to Nebi
 **Goal:** The released chart runs on int-hub-test with real S3 through Pod Identity, journeys hold there, and Nebi has an issue to adopt it.
 **Repos / branches:** nic-test: `add-oci-mirror` (base: main); nebi: issue only
 **PRs:** nic-test#1 "Deploy oci-mirror-pack to int-hub-test"; nebi#1 (issue) "Use the cluster OCI mirror for pixi"
-**Depends on:** Slice 6
+**Depends on:** Slice 7
 **Contracts touched:** none
 **Docs updated:** none
 **Advances journeys:** 8
@@ -434,7 +486,7 @@ CI: pending on the PR.
 | deploy | ArgoCD app for the chart in `dcmcand/nic-test` `clusters/int-hub-test` synced | Healthy |
 | journeys | journeys 1, 2 (pods pinned to each node), 3, 4, 5 by hand; 6 once NIC #801 is deployed | transcripts pasted into the Journeys Evidence column |
 
-### Task 14: Deploy and verify
+### Task 16: Deploy and verify
 
 - [ ] **Step 1:** Prerequisite (Chuck, by hand or OpenTofu): S3 bucket, IAM role with the README's policy, Pod Identity association for ServiceAccount `<fullname>` in the chosen namespace. Do not start until Chuck confirms it exists.
 - [ ] **Step 2:** Controller, after asking: add an ArgoCD Application in `dcmcand/nic-test` under `clusters/int-hub-test` from `examples/argocd-app.yaml`, values for the real bucket and region.

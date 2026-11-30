@@ -1,0 +1,35 @@
+# Architecture patterns
+
+Patterns this pack follows, confirmed by the owner. Each entry names its source so it can be re-checked.
+
+### One `callers[]` list drives the server's NetworkPolicy ingress
+
+Each `callers[]` entry names a `namespace` and an optional `podSelector`; the server's NetworkPolicy admits the mirror port from each one. At least one caller is required when the policy is enabled. That rule is checked in the templates, not the schema, so a bare `helm lint` passes.
+
+**Source:** mem0-pack `chart/templates/networkpolicy.yaml`, mem0-pack `docs/architecture/contracts.md` ("Chart values callers list")
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-oci-mirror-pack-design.md)
+
+### NetworkPolicy egress behind `networkPolicy.egress.enabled`: kube-dns, pack-specific rules, then `extra`
+
+When egress is enabled, the policy allows DNS to kube-dns, then the pack's own destinations, then whatever the admin lists in `networkPolicy.egress.extra`, appended verbatim. Turning egress off drops `Egress` from `policyTypes`.
+
+**Source:** mem0-pack `chart/templates/networkpolicy.yaml:31-58`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-oci-mirror-pack-design.md)
+
+### Restricted container security context from one helper, applied to every container
+
+Every container's `securityContext` comes from one named template that takes the UID, so no container can drift from Pod Security `restricted`.
+
+**Source:** mem0-pack `chart/templates/deployment.yaml:36-37,74-75,106-107`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-oci-mirror-pack-design.md)
+
+### kind e2e driver `tests/e2e/kind-e2e.sh up|test|down`
+
+End-to-end journeys run in kind through one driver script: `up` creates or reuses the cluster from a node image pinned by digest, `test` runs `tests/e2e/run.sh`, `down` deletes it, and no argument runs all three. On failure it dumps pods, events and logs for the test namespaces.
+
+**Source:** mem0-pack `tests/e2e/kind-e2e.sh`, `.github/workflows/e2e.yaml`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-oci-mirror-pack-design.md)

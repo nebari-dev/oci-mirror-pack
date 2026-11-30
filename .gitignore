@@ -1,11 +1,7 @@
 # Worktrees
 .worktrees/
 
-# Dev cache (cloned nebari-operator for local dev)
-dev/.cache/
-
 # Helm
-examples/wrap-existing-chart/chart/charts/
 *.tgz
 
 # Python
@@ -27,3 +23,6 @@ Thumbs.db
 
 # Claude
 CLAUDE.md
+
+# Plan execution scratch
+.superpowers/

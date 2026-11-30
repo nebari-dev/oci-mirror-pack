@@ -26,7 +26,14 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "ttl": {"type": "string", "pattern": "^(0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$"}
+        "cleanup": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxAgeMinutes": {"type": "integer", "minimum": 1},
+            "intervalMinutes": {"type": "integer", "minimum": 1}
+          }
+        }
       }
     },
     "storage": {
@@ -42,7 +49,7 @@
             "region": {"type": "string"},
             "regionEndpoint": {"type": "string"},
             "forcePathStyle": {"type": "boolean"},
-            "rootDirectory": {"type": "string"},
+            "rootDirectory": {"type": "string", "pattern": "^((/[^/]+)+)?$"},
             "auth": {"type": "string", "enum": ["irsa", "podIdentity", "staticKeys"]},
             "existingSecret": {"type": "string"}
           }

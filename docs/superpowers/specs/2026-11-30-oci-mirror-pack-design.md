@@ -73,9 +73,16 @@ Two choices were made in this design conversation:
 - B. Several replicas, TTL off, an S3 lifecycle rule for growth. Survives a pod loss, but a lifecycle rule deletes blob data while the registry's link files remain, and it is untested whether the proxy then refetches or errors. Each new `repodata.json` is about 100 MB and would accumulate.
 - C. Several replicas with TTL on. Rejected: they overwrite each other's `/scheduler-state.json`.
 
-> **Open issue (PR #2 review, 2026-11-30):** "storage bounded" does not hold. TTL expiry removes only the link file; blob data stays until `registry garbage-collect` runs. See `docs/architecture/contracts.md`, Open issues. A plan amendment decides the fix before anything is released.
+**Picked: A.** The Deployment has exactly one replica and strategy `Recreate`. Replicas are not a values option.
 
-**Picked: A.** The Deployment has exactly one replica and strategy `Recreate`, so two pods never share the state file, even during an upgrade. Replicas are not a values option.
+**Amended 2026-11-30 (PR #2 review): storage is bounded by age, not by TTL.** In Distribution v3.1.2, TTL expiry deletes only the repository's link file (`registry/proxy/proxyregistry.go:68-83` -> `registry/storage/linkedblobstore.go:212-228,396-402`); the blob data stays until `registry garbage-collect` runs, which needs the registry stopped or read-only (`docs/content/about/garbage-collection.md:83`). So A's "storage bounded" did not hold. Distribution has no LRU or size cap for stored content (its only LRU is the in-memory descriptor cache), and S3 lifecycle rules expire by age, not last access. Considered: age-based cleanup; a periodic garbage-collect CronJob (downtime each run, RBAC to scale the Deployment, unclear what GC keeps of a cache pixi fills by digest); accepting growth with a documented manual wipe. Chuck picked plain age-based cleanup:
+- `proxy.ttl` is fixed at `"0"`: no scheduler, no `/scheduler-state.json`.
+- No `storage.cache` section: with no blob-descriptor cache every lookup reads storage (`registry/handlers/app.go:335-340`), and a missing data file is a miss that is re-fetched (`registry/proxy/proxyblobstore.go:71-77`).
+- Filesystem: a `cleanup` sidecar in the registry pod deletes blob `data` files older than `cache.cleanup.maxAgeMinutes` (default 7 days) every `cache.cleanup.intervalMinutes`.
+- S3: the admin sets a bucket lifecycle rule expiring objects under `<rootDirectory>/docker/registry/v2/blobs/` after the same age; the README says how.
+- Cost: every package is re-fetched from upstream once per max age, even hot ones; empty link files remain (a few bytes each).
+- Found in the same slice: the registry needs the upstream to start. At startup it GETs `<upstream>/v2/` to discover auth (`registry/proxy/proxyauth.go:49-79`) and panics if that fails (`registry/handlers/app.go:361-363`). A running pod keeps serving stored content when the upstream disappears, but a pod restarted during an upstream outage (or with egress blocked) crash-loops, and clients rely on their conda-forge fallback. Journey 2's proof was changed to match: restart first, then cut egress. This is a known gap for the README.
+- Side effect: with no scheduler state file, several replicas sharing a bucket would no longer clobber each other. Replicas stay at one for now (the filesystem PVC is ReadWriteOnce, and nothing has tested more).
 
 **Certificate reload.** Considered:
 - A. A liveness probe that fails once the certificate on disk differs from the one the process loaded, so kubelet restarts the container.
@@ -89,8 +96,8 @@ Two choices were made in this design conversation:
 ## Decided design
 
 1. **Chart** `nebari-oci-mirror` in `chart/`:
-   - ConfigMap with the rendered Distribution config: `version: 0.1`, `log`, `http.addr: :5000`, `http.tls.certificate/key` from the mounted cert Secret, `proxy.remoteurl` from `upstream.url`, `proxy.ttl` from `cache.ttl` (default `168h`), `storage.delete.enabled: true`, `storage.redirect.disable: true` (clients reach only the mirror; they cannot follow presigned S3 URLs through the NetworkPolicy and the brief's flow assumes the registry serves the bytes), `storage.cache.blobdescriptor: inmemory`, and the storage driver section. Static S3 keys never go in the ConfigMap: they come from a Secret through `REGISTRY_STORAGE_S3_ACCESSKEY` / `REGISTRY_STORAGE_S3_SECRETKEY` env vars.
-   - Deployment: 1 replica, `Recreate`, `registry:3.1.2` pinned by digest. Command `sh -c` wrapper that records `sha256sum` of `/etc/distribution/tls/tls.crt` to `/tmp/served-cert.sha256` and then `exec registry serve /etc/distribution/config.yml`. Liveness: exec `sha256sum -c -s /tmp/served-cert.sha256`. Readiness and startup: HTTPS GET `/v2/` on 5000. Volumes: config (ConfigMap), tls (Secret from the Certificate), `/tmp` emptyDir, and `/var/lib/registry` as an emptyDir (S3) or the PVC (filesystem).
+   - ConfigMap with the rendered Distribution config: `version: 0.1`, `log`, `http.addr: :5000`, `http.tls.certificate/key` from the mounted cert Secret, `proxy.remoteurl` from `upstream.url`, `proxy.ttl: "0"` (see the amendment under Approaches), `storage.delete.enabled: true`, `storage.redirect.disable: true` (clients reach only the mirror; they cannot follow presigned S3 URLs through the NetworkPolicy and the brief's flow assumes the registry serves the bytes), no `storage.cache` section, and the storage driver section. Static S3 keys never go in the ConfigMap: they come from a Secret through `REGISTRY_STORAGE_S3_ACCESSKEY` / `REGISTRY_STORAGE_S3_SECRETKEY` env vars.
+   - Deployment: 1 replica, `Recreate`, `registry:3.1.2` pinned by digest. Command `sh -c` wrapper that records `sha256sum` of `/etc/distribution/tls/tls.crt` to `/tmp/served-cert.sha256` and then `exec registry serve /etc/distribution/config.yml`. Liveness: exec `sha256sum -c -s /tmp/served-cert.sha256`. Readiness and startup: HTTPS GET `/v2/` on 5000. Volumes: config (ConfigMap), tls (Secret from the Certificate), `/tmp` emptyDir, and `/var/lib/registry` as an emptyDir (S3) or the PVC (filesystem). On filesystem storage, a `cleanup` container from the same image deletes blob data older than `cache.cleanup.maxAgeMinutes`.
    - Security context: `runAsNonRoot`, `runAsUser/Group 65532`, `fsGroup 65532` (for the PVC), `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault`.
    - Service `<fullname>`, ClusterIP, port 443 named `https`, targetPort 5000.
    - cert-manager Certificate `<fullname>-tls` from ClusterIssuer `tls.issuer` (default `nebari-ca-issuer`), dnsNames `<fullname>.<ns>.svc` and `<fullname>.<ns>.svc.cluster.local`, Secret `<fullname>-tls`.
@@ -153,13 +160,13 @@ Grounding: this is a new repo, so grounding is against the repo it is modeled on
 | Mirror endpoint | new | oci-mirror-pack | Tapas pods (planned, tapas#25), Nebi server (planned) | n/a (new) | n/a | `https://<fullname>.<namespace>.svc:443`, OCI Distribution read API. Read-only, anonymous. |
 | Mirror trust | new | oci-mirror-pack | Tapas pods, Nebi server | n/a (new) | n/a | Certificate from `nebari-ca-issuer`, trusted via `nebari-trust-bundle` key `ca-certificates.crt`. Clients must use the `.svc` name, not an IP or a short name. |
 | NIC in-cluster CA | unchanged | nebari-infrastructure-core | oci-mirror-pack (new consumer), Keycloak, other packs | `git -C ~/devel/nebari-infrastructure-core grep -n "nebari-ca-issuer\|nebari-trust-bundle" origin/main -- docs/internal-certificates.md pkg/argocd/templates/manifests/security` | n/a | ClusterIssuer `nebari-ca-issuer`, ConfigMap `nebari-trust-bundle` (`ca-certificates.crt`) in every namespace. Documented in NIC. |
-| Chart values | new | oci-mirror-pack | cluster admins, `examples/nebari-values.yaml` | n/a (new) | n/a | `upstream.url`, `cache.ttl`, `storage.*`, `tls.issuer`, `callers[]`, `networkPolicy.*`, `serviceAccount.annotations`. Schema in `values.schema.json`. |
+| Chart values | new | oci-mirror-pack | cluster admins, `examples/nebari-values.yaml` | n/a (new) | n/a | `upstream.url`, `cache.cleanup.*`, `storage.*`, `tls.issuer`, `callers[]`, `networkPolicy.*`, `serviceAccount.annotations`. Schema in `values.schema.json`. |
 | pixi mirrors entry | new | oci-mirror-pack (documents it) | Tapas chart (planned), Nebi (planned) | n/a (new) | n/a | pixi `[mirrors]` entry with the `oci://` mirror first and the channel second. The fallback depends on the second entry. |
 | Distribution 5xx fallback | unchanged (implicit) | distribution/distribution, prefix-dev/pixi | oci-mirror-pack's fallback promise | integration test `missing-upstream` case | yes | Distribution proxy answers 5xx (observed 500) for content missing upstream, and pixi falls back on it. Harbor's 403 broke this. A Distribution or pixi upgrade can change it silently, so the e2e case pins it. |
 | Upstream layout | unchanged (implicit) | conda-forge infra | pixi clients through the mirror | `curl` against `ghcr.io/v2/channel-mirrors/conda-forge/noarch/tzdata/tags/list` (run 2026-11-30) | yes | `ghcr.io/channel-mirrors/conda-forge/<subdir>/<name>`, tags `<version>-<build>` and `repodata.json:latest`. Not ours; pixi maps channel URLs to it. |
-| Storage layout | new | oci-mirror-pack | cluster admins running several releases | n/a (new) | n/a | One release per storage location (`rootdirectory` or PVC). Breaking it corrupts the TTL schedule. |
+| Storage layout | new | oci-mirror-pack | cluster admins running several releases | n/a (new) | n/a | One release per storage location (`rootdirectory` or PVC). Sharing one mixes caches and their age-based cleanup. |
 
-**Mirror endpoint.** Promises: TLS on 443 at `<fullname>.<namespace>.svc` and `.svc.cluster.local`; `GET`/`HEAD` of `/v2/`, manifests and blobs for any repository under the upstream; tags resolved against the upstream on every request while it is reachable, from storage otherwise; blobs served from storage once fetched, for `cache.ttl` after the last fetch. Requires: the caller is in a namespace (and matches the pod selector) listed in `callers`. Errors: 500 when the upstream lacks the content or is unreachable and storage has no copy; `UNSUPPORTED` for any upload, mount or delete; connection timeout for callers the NetworkPolicy does not admit (where NetworkPolicy is enforced). Downtime: during a restart (upgrade, cert renewal, node drain) the Service has no endpoint for roughly the startup time; clients that list the channel second fall back.
+**Mirror endpoint.** Promises: TLS on 443 at `<fullname>.<namespace>.svc` and `.svc.cluster.local`; `GET`/`HEAD` of `/v2/`, manifests and blobs for any repository under the upstream; tags resolved against the upstream on every request while it is reachable, from storage otherwise; blobs served from storage once fetched, until removed by age (`cache.cleanup.maxAgeMinutes` on filesystem, the bucket lifecycle rule on S3), then re-fetched on the next request. Requires: the caller is in a namespace (and matches the pod selector) listed in `callers`. Errors: 500 when the upstream lacks the content or is unreachable and storage has no copy; `UNSUPPORTED` for any upload, mount or delete; connection timeout for callers the NetworkPolicy does not admit (where NetworkPolicy is enforced). Downtime: during a restart (upgrade, cert renewal, node drain) the Service has no endpoint for roughly the startup time; clients that list the channel second fall back.
 
 **Mirror trust.** Promises: the serving certificate chains to the NIC root in `nebari-trust-bundle`, is renewed by cert-manager, and the pod restarts onto the renewed certificate within about the kubelet sync period plus three liveness failures. Requires: clients mount the bundle and point `SSL_CERT_FILE` at it (or install it into the system store and set `tls-root-certs = "system"`).
 
@@ -186,7 +193,9 @@ image:
 upstream:
   url: https://ghcr.io          # one upstream per release
 cache:
-  ttl: 168h                     # Go duration; "0" disables expiry
+  cleanup:                      # filesystem: sidecar; S3: mirror these in a bucket lifecycle rule
+    maxAgeMinutes: 10080        # delete blob data older than this (7 days)
+    intervalMinutes: 60
 storage:
   type: s3                      # s3 | filesystem
   s3:
@@ -234,11 +243,10 @@ http:
   headers: {X-Content-Type-Options: [nosniff]}
 proxy:
   remoteurl: https://ghcr.io
-  ttl: 168h
+  ttl: "0"
 storage:
   delete: {enabled: true}
   redirect: {disable: true}
-  cache: {blobdescriptor: inmemory}
   s3: {bucket: ..., region: ..., regionendpoint: ..., forcepathstyle: ..., rootdirectory: /<ns>/<release>}
 ```
 
@@ -301,7 +309,6 @@ Production (package fetch, cold):
             → serveLocal (proxyblobstore.go:71): S3 Stat miss
             → remote GET ghcr.io → 307 → pkg-containers.githubusercontent.com
             → copyContent (proxyblobstore.go:45): stream to client and write to S3 under rootdirectory
-            → scheduler.AddBlob(ttl) → /scheduler-state.json rewritten within 5 s
     → pixi verifies sha256 against pixi.lock
 
 Production (package fetch, warm): as above, serveLocal hits; no upstream call.
@@ -318,8 +325,10 @@ Production (certificate renewal):
       → liveness exec `sha256sum -c -s /tmp/served-cert.sha256` fails (failureThreshold 3)
         → kubelet restarts container → wrapper records new hash → registry loads new cert (registry.go:280)
 
-Production (expiry):
-  scheduler timer (ttl after last AddBlob/AddManifest) → storage delete of blob or manifest
+Production (age-based removal):
+  filesystem: cleanup sidecar every intervalMinutes → find blobs/**/data -mmin +maxAgeMinutes -delete
+  S3: bucket lifecycle rule → deletes <rootDirectory>/docker/registry/v2/blobs/** older than N days
+  next request for that digest → serveLocal Stat fails (no descriptor cache) → re-fetch from upstream
 
 Test (kind):
   kind-e2e.sh up → kind cluster (3 nodes) → cert-manager + trust-manager (pinned)
@@ -363,7 +372,7 @@ External, injected by the platform: ClusterIssuer nebari-ca-issuer, ConfigMap ne
 | # | Item | Proof | Check method | Evidence |
 |---|------|-------|--------------|----------|
 | 1 | A Tapas-style pod installs an env through the mirror with an empty cache | A pixi pod in a caller namespace mounts `nebari-trust-bundle`, sets `SSL_CERT_FILE`, lists the mirror first, and runs `pixi install --frozen` on the fixture lockfile: exits 0; registry log shows upstream fetches for each package; the blobs exist under the release's `rootdirectory` in the bucket | automated: `tests/e2e/run.sh cold` | |
-| 2 | A second pod on another node is served from storage, not ghcr.io | The registry pod is restarted with `upstream.url` set to an unreachable host; a pixi pod with an empty cache, pinned to the other worker node, installs the same lockfile and exits 0 | automated: `tests/e2e/run.sh warm` (2-worker kind) | |
+| 2 | A second pod on another node is served from storage, not ghcr.io | The registry pod is restarted (nothing in memory), then its internet egress is cut by a NetworkPolicy (ghcr.io checked unreachable from the pod); a pixi pod with an empty cache, pinned to the other worker node, installs the same lockfile through the mirror alone and exits 0 | automated: `tests/e2e/run.sh warm` (2-worker kind) | |
 | 3 | The mirror being down does not stop installs | Deployment scaled to 0; install with mirror first and conda-forge second exits 0 | automated: `tests/e2e/run.sh mirror-down` | |
 | 4 | A package missing upstream does not stop installs | Client mirror `oci://<mirror>/channel-mirrors/no-such-channel` first, conda-forge second: the registry answers 500 for every package (ghcr.io lacks the repo) and the install exits 0; the control with that mirror alone fails | automated: `tests/e2e/run.sh missing-upstream` | |
 | 5 | Pushes and deletes are refused | `POST /v2/<repo>/blobs/uploads/` and `DELETE /v2/<repo>/manifests/<digest>` both fail with `UNSUPPORTED`; the bucket object count under `rootdirectory` is unchanged | automated: `tests/e2e/run.sh push-refused` | |

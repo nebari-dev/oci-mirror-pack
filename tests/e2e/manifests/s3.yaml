@@ -1,0 +1,80 @@
+# Test-only S3-compatible store for the kind journeys: SeaweedFS 4.53 in a
+# single pod with ephemeral storage. The credentials below exist only in kind.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: s3
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: s3-identities
+  namespace: s3
+stringData:
+  s3.json: |
+    {"identities":[{"name":"mirror","credentials":[{"accessKey":"e2e-access-key","secretKey":"e2e-secret-key-not-real"}],"actions":["Admin","Read","Write","List","Tagging"]}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3
+  namespace: s3
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: s3}
+  template:
+    metadata:
+      labels: {app: s3}
+    spec:
+      containers:
+        - name: seaweedfs
+          image: docker.io/chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+          args: [server, -dir=/data, -ip.bind=0.0.0.0, -s3, -s3.port=8333, -s3.config=/etc/seaweedfs/s3.json]
+          ports:
+            - {name: s3, containerPort: 8333}
+          readinessProbe:
+            tcpSocket: {port: 8333}
+            periodSeconds: 2
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: identities, mountPath: /etc/seaweedfs, readOnly: true}
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: identities
+          secret: {secretName: s3-identities}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: s3
+spec:
+  selector: {app: s3}
+  ports:
+    - {name: s3, port: 8333, targetPort: 8333}
+---
+# S3 client the journeys exec into to list and delete objects through the S3 API.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3-client
+  namespace: s3
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: s3-client}
+  template:
+    metadata:
+      labels: {app: s3-client}
+    spec:
+      containers:
+        - name: aws
+          image: docker.io/amazon/aws-cli:2.40.3@sha256:33a16c53ea442e918b58df67301ad76a8fb57082c39f7e78753b898c3f3e87c2
+          command: [sleep, infinity]
+          env:
+            - {name: AWS_ACCESS_KEY_ID, value: e2e-access-key}
+            - {name: AWS_SECRET_ACCESS_KEY, value: e2e-secret-key-not-real}
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+            - {name: AWS_ENDPOINT_URL_S3, value: "http://s3.s3.svc:8333"}

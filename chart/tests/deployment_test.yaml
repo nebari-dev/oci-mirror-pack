@@ -110,13 +110,6 @@ tests:
     asserts:
       - equal: {path: spec.template.spec.serviceAccountName, value: test-nebari-oci-mirror}
 
-  - it: refuses s3 storage until it is implemented
-    template: templates/deployment.yaml
-    set:
-      storage.type: s3
-    asserts:
-      - failedTemplate:
-          errorPattern: S3 storage is not implemented yet
 
   - it: does not mount a Kubernetes API token
     template: templates/deployment.yaml
@@ -133,3 +126,104 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].image
           pattern: ^docker\.io/library/registry@sha256:[0-9a-f]{64}$
+
+  - it: reads static S3 keys from the existing Secret
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    set:
+      storage.s3.auth: staticKeys
+      storage.s3.existingSecret: s3-keys
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: REGISTRY_STORAGE_S3_ACCESSKEY, valueFrom: {secretKeyRef: {name: s3-keys, key: access-key}}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: REGISTRY_STORAGE_S3_SECRETKEY, valueFrom: {secretKeyRef: {name: s3-keys, key: secret-key}}}
+
+  - it: passes no keys for irsa or podIdentity
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    asserts:
+      - notExists: {path: 'spec.template.spec.containers[0].env'}
+
+  - it: uses a small emptyDir for s3 storage
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: data, emptyDir: {sizeLimit: 1Gi}}
+
+  - it: requires a bucket for s3
+    template: templates/deployment.yaml
+    set:
+      storage.type: s3
+    asserts:
+      - failedTemplate:
+          errorPattern: storage.s3.bucket is required
+
+  - it: requires the keys Secret for staticKeys
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    set:
+      storage.s3.auth: staticKeys
+    asserts:
+      - failedTemplate:
+          errorPattern: storage.s3.existingSecret is required
+
+  - it: runs an age-based cleanup sidecar for filesystem storage
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[1].name', value: cleanup}
+      - matchRegex:
+          path: spec.template.spec.containers[1].image
+          pattern: ^docker\.io/library/registry:3\.1\.2@sha256:[0-9a-f]{64}$
+      - equal:
+          path: spec.template.spec.containers[1].command
+          value:
+            - /bin/sh
+            - -c
+            - while true; do find /var/lib/registry/docker/registry/v2/blobs -type f -name data -mmin +10080 -delete 2>/dev/null; sleep 3600; done
+      - contains:
+          path: spec.template.spec.containers[1].volumeMounts
+          content: {name: data, mountPath: /var/lib/registry}
+      - equal: {path: 'spec.template.spec.containers[1].securityContext.readOnlyRootFilesystem', value: true}
+      - equal: {path: 'spec.template.spec.containers[1].securityContext.runAsUser', value: 65532}
+      - equal: {path: 'spec.template.spec.containers[1].securityContext.capabilities.drop', value: [ALL]}
+
+  - it: takes the cleanup age and interval from values
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    set:
+      cache.cleanup.maxAgeMinutes: 60
+      cache.cleanup.intervalMinutes: 1
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1].command[2]
+          value: while true; do find /var/lib/registry/docker/registry/v2/blobs -type f -name data -mmin +60 -delete 2>/dev/null; sleep 60; done
+
+  - it: runs no cleanup sidecar for s3 storage
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+
+  - it: requires a region when no region endpoint is set
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    set:
+      storage.s3.region: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: storage.s3.region is required
+
+  - it: allows an empty region with a custom endpoint
+    template: templates/deployment.yaml
+    values: [s3-values.yaml]
+    set:
+      storage.s3.region: ""
+      storage.s3.regionEndpoint: http://s3.example:8333
+    asserts:
+      - hasDocuments: {count: 1}

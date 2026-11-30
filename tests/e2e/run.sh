@@ -8,6 +8,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
 CONTEXT="${CONTEXT:-kind-oci-mirror-e2e}"
 NAMESPACE="${NAMESPACE:-mirror}"
 RELEASE="${RELEASE:-mirror}"
@@ -93,31 +94,24 @@ reset_storage() {
   [ "$(count_stored)" = 0 ]
 }
 
-# Cut the registry's egress to everything but DNS and the test S3, with a
-# test-only NetworkPolicy. (The registry cannot start without its upstream:
-# it GETs <upstream>/v2/ at startup, registry/proxy/proxyauth.go:76, and
-# panics on error. So the warm journey restarts it first, then cuts egress.)
-cut_registry_egress() {
-  k -n "$NAMESPACE" apply -f - >/dev/null <<EOF
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: e2e-cut-registry-egress
-spec:
-  podSelector:
-    matchLabels: {app.kubernetes.io/instance: ${RELEASE}}
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-          podSelector: {matchLabels: {k8s-app: kube-dns}}
-      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
-    - to:
-        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}
-      ports: [{protocol: TCP, port: 8333}]
-EOF
+# Cut the registry's internet egress by emptying the chart NetworkPolicy's
+# upstream CIDRs (DNS and the test S3 stay allowed). This changes no rendered
+# config, so the pod is not restarted. (The registry cannot start without its
+# upstream: it GETs <upstream>/v2/ at startup, registry/proxy/proxyauth.go:76,
+# and panics on error. So warm restarts it first, then cuts egress.)
+set_upstream_cidrs() {
+  helm --kube-context "$CONTEXT" -n "$NAMESPACE" upgrade "$RELEASE" "$ROOT/chart" \
+    --reuse-values --set-json "networkPolicy.egress.upstreamCIDRs=$1" --wait --timeout 5m >/dev/null
 }
-restore_registry_egress() { k -n "$NAMESPACE" delete networkpolicy e2e-cut-registry-egress --ignore-not-found >/dev/null; }
+# The chart's default, read from values.yaml so the two cannot drift.
+DEFAULT_UPSTREAM_CIDRS=$(yq -o=json -I=0 '.networkPolicy.egress.upstreamCIDRs' "$ROOT/chart/values.yaml")
+cut_registry_egress() { set_upstream_cidrs '[]'; }
+restore_registry_egress() {
+  local cur
+  cur=$(helm --kube-context "$CONTEXT" -n "$NAMESPACE" get values "$RELEASE" -o json | jq -c '.networkPolicy.egress.upstreamCIDRs // empty') || return 1
+  [ "$cur" = "[]" ] || return 0
+  set_upstream_cidrs "$DEFAULT_UPSTREAM_CIDRS"
+}
 
 # True while ghcr.io answers from inside the registry pod (any HTTP status counts).
 upstream_reachable_from_registry() {
@@ -181,6 +175,18 @@ EOF
   else
     [ "$phase" = Succeeded ]
   fi
+}
+
+# connect_code <namespace>: curl's exit code for an HTTPS request to the mirror
+# from a pod in that namespace (0 = connected; 28 = timed out).
+connect_code() {
+  local ns="$1" pod="conn-$(date +%s%N | tail -c 9)"
+  k -n "$ns" run "$pod" --image="$CURL_IMAGE" --restart=Never --quiet \
+    --overrides='{"spec":{"volumes":[{"name":"trust","configMap":{"name":"nebari-trust-bundle"}}],"containers":[{"name":"'"$pod"'","image":"'"$CURL_IMAGE"'","command":["sh","-c","curl -s -o /dev/null --connect-timeout 5 --cacert /etc/nebari/trust/ca-certificates.crt https://'"$HOST"'/v2/; echo rc=$?"],"volumeMounts":[{"name":"trust","mountPath":"/etc/nebari/trust"}]}]}}' \
+    >/dev/null
+  k -n "$ns" wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$pod" --timeout=60s >/dev/null
+  k -n "$ns" logs "$pod" | sed -n 's/^rc=//p'
+  k -n "$ns" delete pod "$pod" --wait=false >/dev/null
 }
 
 # registry_request <method> <path>: prints "<status> <body>" from a caller pod.
@@ -304,7 +310,18 @@ case_push_refused() {
   [ "$before" = "$after" ] || { echo "stored file count changed: $before -> $after"; return 1; }
 }
 
-ALL_CASES=(cold warm expired cleanup mirror-down missing-upstream push-refused)
+# Netpol: only namespaces in callers reach the mirror. client-a is a caller;
+# client-b is not and times out. (The chart's NetworkPolicy is on in kind.)
+case_netpol() {
+  local a b
+  a=$(connect_code client-a) || { echo "could not run the client-a probe"; return 1; }
+  b=$(connect_code client-b) || { echo "could not run the client-b probe"; return 1; }
+  log "client-a curl rc=$a, client-b curl rc=$b"
+  [ "$a" = 0 ] || { echo "caller client-a could not reach the mirror (curl rc=$a)"; return 1; }
+  [ "$b" = 28 ] || { echo "non-caller client-b was not refused by timeout (curl rc=$b)"; return 1; }
+}
+
+ALL_CASES=(cold warm expired cleanup mirror-down missing-upstream push-refused netpol)
 cases=("$@")
 [ ${#cases[@]} -gt 0 ] || cases=("${ALL_CASES[@]}")
 

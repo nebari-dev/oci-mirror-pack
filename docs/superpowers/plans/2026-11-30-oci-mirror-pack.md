@@ -310,6 +310,15 @@ Amendment (2026-11-30, PR #2 review): Distribution's TTL expiry removes only lin
 | unit | `helm unittest chart/` | pass |
 | e2e | `bash tests/e2e/kind-e2e.sh` with all cases so far plus `netpol` | all `PASS` |
 
+**Evidence:** (local, 2026-11-30, fresh cluster per backend, chart NetworkPolicy enforced by kind's kube-network-policies)
+```text
+== unit           helm unittest chart/: 9 suites, 70 tests pass; deterministic, config-rollout: pass; kubeconform 6 valid
+== e2e fs         rc=0: PASS cold warm expired cleanup mirror-down missing-upstream push-refused netpol
+== e2e s3         rc=0: PASS cold warm expired mirror-down missing-upstream push-refused netpol; SKIP cleanup
+   netpol: client-a curl rc=0 (caller), client-b curl rc=28 (timed out)
+```
+CI: pending on the PR.
+
 ### Task 9: NetworkPolicy template
 
 **Files:**

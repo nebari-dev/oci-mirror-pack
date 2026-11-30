@@ -93,6 +93,9 @@ s3:
 {{- $_ := required "storage.s3.existingSecret is required when storage.s3.auth is staticKeys" .Values.storage.s3.existingSecret -}}
 {{- end -}}
 {{- end -}}
+{{- if and .Values.networkPolicy.enabled (not .Values.callers) -}}
+{{- fail "callers is required while networkPolicy.enabled is true: list at least one namespace allowed to reach the mirror" -}}
+{{- end -}}
 {{- end -}}
 
 {{/* The cleanup sidecar's loop: delete blob data older than maxAgeMinutes, every intervalMinutes. It runs as PID 1, which gets no default signal handling, so it traps TERM and sleeps in the background to exit promptly on shutdown (Recreate waits for it). Errors are left visible in the logs; the blobs directory only exists after the first fetch. */}}

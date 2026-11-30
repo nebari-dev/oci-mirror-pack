@@ -358,6 +358,16 @@ CI: pending on the PR.
 | unit | `helm unittest chart/` | pass |
 | e2e | `bash tests/e2e/kind-e2e.sh` with `cert-renewal` | `PASS cert-renewal` |
 
+**Evidence:** (local, 2026-11-30, fresh cluster per backend)
+```text
+== unit      helm unittest chart/: 73 tests pass; deterministic: pass
+== e2e fs    rc=0: all cases PASS, including cert-renewal
+             renewal: serial 21F1B04F1BBC23E96B414B284EE6A2EB -> 9EB9FC8D3E939D2AC4D0254C629E04BD, registry restarts 0 -> 1
+== e2e s3    rc=0: all cases PASS (cleanup SKIP), including cert-renewal
+             renewal: serial 95425DFC15400E2BF6BEFE3821C36CCE -> 39729388B57101DCA7454A425714497E, registry restarts 0 -> 1
+```
+CI: pending on the PR.
+
 ### Task 11: Liveness probe and renewal journey
 
 **Files:**

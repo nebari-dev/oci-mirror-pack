@@ -75,7 +75,7 @@ STORAGE=filesystem|s3                    # storage backend for up (default files
 ```
 
 The cases (`run.sh`) are the spec's journeys: `cold`, `warm`, `expired`, `cleanup` (filesystem only),
-`mirror-down`, `missing-upstream`, `push-refused`, `netpol`. `warm`, `expired` and `cleanup` need `cold` first. `dev/Makefile` wraps them (`kind-up`, `e2e`, `down`).
+`mirror-down`, `missing-upstream`, `push-refused`, `netpol`, `cert-renewal`. `warm`, `expired` and `cleanup` need `cold` first; `cert-renewal` restarts the registry, so it runs last. `dev/Makefile` wraps them (`kind-up`, `e2e`, `down`).
 
 Third-party actions are pinned to a full commit SHA with a version comment. Every container image in
 the chart and in tests is pinned by digest. Every binary a workflow or script downloads is checked

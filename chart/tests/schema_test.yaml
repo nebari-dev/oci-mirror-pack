@@ -77,3 +77,19 @@ tests:
       storage.s3.rootDirectory: /foo
     asserts:
       - hasDocuments: {count: 1}
+
+  - it: rejects a caller podSelector written as a bare label map
+    # It must be a LabelSelector (matchLabels/matchExpressions); a stray key
+    # dropped by a client would leave {} and admit the whole namespace.
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: javo, podSelector: {app.kubernetes.io/name: javo}}]
+    asserts:
+      - failedTemplate: {}
+
+  - it: accepts a caller podSelector with matchLabels
+    values: [required-values.yaml]
+    set:
+      callers: [{namespace: javo, podSelector: {matchLabels: {app.kubernetes.io/name: javo}}}]
+    asserts:
+      - hasDocuments: {count: 1}

@@ -89,7 +89,14 @@
         "required": ["namespace"],
         "properties": {
           "namespace": {"type": "string", "minLength": 1},
-          "podSelector": {"type": "object"}
+          "podSelector": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "matchLabels": {"type": "object", "additionalProperties": {"type": "string"}},
+              "matchExpressions": {"type": "array", "items": {"type": "object"}}
+            }
+          }
         }
       }
     },

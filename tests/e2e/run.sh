@@ -99,18 +99,31 @@ reset_storage() {
 # config, so the pod is not restarted. (The registry cannot start without its
 # upstream: it GETs <upstream>/v2/ at startup, registry/proxy/proxyauth.go:76,
 # and panics on error. So warm restarts it first, then cuts egress.)
+# Upgrades from the working-tree chart: if the chart changed since `up`, this
+# also rolls the Deployment, and a pod restarted with egress cut cannot start.
 set_upstream_cidrs() {
   helm --kube-context "$CONTEXT" -n "$NAMESPACE" upgrade "$RELEASE" "$ROOT/chart" \
     --reuse-values --set-json "networkPolicy.egress.upstreamCIDRs=$1" --wait --timeout 5m >/dev/null
 }
-# The chart's default, read from values.yaml so the two cannot drift.
-DEFAULT_UPSTREAM_CIDRS=$(yq -o=json -I=0 '.networkPolicy.egress.upstreamCIDRs' "$ROOT/chart/values.yaml")
-cut_registry_egress() { set_upstream_cidrs '[]'; }
+# Restore whatever was in effect before the cut: the release's own value if it
+# set one, else the chart default read from values.yaml.
+UPSTREAM_CIDRS_BEFORE_CUT=""
+current_upstream_cidrs() {
+  helm --kube-context "$CONTEXT" -n "$NAMESPACE" get values "$RELEASE" -o json \
+    | jq -c '.networkPolicy.egress.upstreamCIDRs // empty'
+}
+cut_registry_egress() {
+  UPSTREAM_CIDRS_BEFORE_CUT=$(current_upstream_cidrs) || return 1
+  if [ -z "$UPSTREAM_CIDRS_BEFORE_CUT" ] || [ "$UPSTREAM_CIDRS_BEFORE_CUT" = "[]" ]; then
+    UPSTREAM_CIDRS_BEFORE_CUT=$(yq -o=json -I=0 '.networkPolicy.egress.upstreamCIDRs' "$ROOT/chart/values.yaml")
+  fi
+  set_upstream_cidrs '[]'
+}
 restore_registry_egress() {
   local cur
-  cur=$(helm --kube-context "$CONTEXT" -n "$NAMESPACE" get values "$RELEASE" -o json | jq -c '.networkPolicy.egress.upstreamCIDRs // empty') || return 1
+  cur=$(current_upstream_cidrs) || return 1
   [ "$cur" = "[]" ] || return 0
-  set_upstream_cidrs "$DEFAULT_UPSTREAM_CIDRS"
+  set_upstream_cidrs "${UPSTREAM_CIDRS_BEFORE_CUT:-$(yq -o=json -I=0 '.networkPolicy.egress.upstreamCIDRs' "$ROOT/chart/values.yaml")}"
 }
 
 # True while ghcr.io answers from inside the registry pod (any HTTP status counts).
@@ -222,14 +235,24 @@ case_warm() {
   done
   { k -n "$NAMESPACE" rollout restart "deploy/${FULLNAME}" >&2 && wait_ready; } || { echo "could not restart the registry"; return 1; }
   upstream_reachable_from_registry || { echo "probe broken: ghcr.io not reachable before the cut"; return 1; }
-  cut_registry_egress || { echo "could not cut the registry's egress"; return 1; }
-  for _ in $(seq 12); do upstream_reachable_from_registry || break; sleep 5; done
-  if upstream_reachable_from_registry; then
-    echo "ghcr.io still reachable from the registry after the egress cut"; rc=1
+  if ! cut_registry_egress; then
+    echo "could not cut the registry's egress"; rc=1
   else
-    pixi_install client-a "$WORKER2" "[\"$M\"]" || { echo "install from storage with the upstream cut off failed"; rc=1; }
+    for _ in $(seq 12); do upstream_reachable_from_registry || break; sleep 5; done
+    if upstream_reachable_from_registry; then
+      echo "ghcr.io still reachable from the registry after the egress cut"; rc=1
+    else
+      pixi_install client-a "$WORKER2" "[\"$M\"]" || { echo "install from storage with the upstream cut off failed"; rc=1; }
+    fi
   fi
-  restore_registry_egress
+  # Always restore, and wait until the upstream is reachable again: later cases
+  # fetch from it, and the policy update reaches the enforcer asynchronously.
+  if restore_registry_egress; then
+    for _ in $(seq 12); do upstream_reachable_from_registry && break; sleep 5; done
+    upstream_reachable_from_registry || { echo "ghcr.io still unreachable after restoring egress"; rc=1; }
+  else
+    echo "could not restore the registry's egress"; rc=1
+  fi
   return $rc
 }
 

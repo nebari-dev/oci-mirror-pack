@@ -36,28 +36,94 @@ registry_pod() { k -n "$NAMESPACE" get pods -l "app.kubernetes.io/instance=${REL
 registry_logs() { k -n "$NAMESPACE" logs "$(registry_pod)" -c registry; }
 wait_ready() { k -n "$NAMESPACE" rollout status "deploy/${FULLNAME}" --timeout=180s >&2; }
 
-# Count stored files (filesystem storage; s3 is added with the s3 slice).
-# Fails unless it got a number: an empty result must never compare equal.
+# Storage access for both backends. Filesystem: exec into the registry pod.
+# S3: the s3-client pod (aws-cli) in kind-e2e.sh's test S3, under the chart's
+# default root directory /<namespace>/<release>.
+S3_BUCKET=oci-mirror
+S3_PREFIX="${NAMESPACE}/${RELEASE}"
+FS_ROOT=/var/lib/registry
+blob_key() { echo "docker/registry/v2/blobs/sha256/${1:0:2}/$1/data"; }
+reg_exec() { k -n "$NAMESPACE" exec "$(registry_pod)" -c registry -- "$@"; }
+s3() { k -n s3 exec deploy/s3-client -- aws "$@"; }
+
+# Count stored objects. Fails unless it got a number: an empty result must
+# never compare equal to another empty result.
 count_stored() {
   local n
-  n=$(k -n "$NAMESPACE" exec "$(registry_pod)" -c registry -- \
-    sh -c 'find /var/lib/registry -type f 2>/dev/null | wc -l') || return 1
+  if [ "$STORAGE" = s3 ]; then
+    # SeaweedFS omits KeyCount for an empty prefix, so count Contents instead.
+    n=$(s3 s3api list-objects-v2 --bucket "$S3_BUCKET" --prefix "$S3_PREFIX/" --query 'length(Contents || `[]`)' --output text) || return 1
+  else
+    n=$(reg_exec sh -c "find $FS_ROOT -type f 2>/dev/null | wc -l") || return 1
+  fi
   n="${n//[[:space:]]/}"
   [[ "$n" =~ ^[0-9]+$ ]] || return 1
   echo "$n"
 }
 
 blob_stored() {
-  k -n "$NAMESPACE" exec "$(registry_pod)" -c registry -- \
-    test -f "/var/lib/registry/docker/registry/v2/blobs/sha256/${1:0:2}/$1/data"
+  if [ "$STORAGE" = s3 ]; then
+    s3 s3api head-object --bucket "$S3_BUCKET" --key "$S3_PREFIX/$(blob_key "$1")" >/dev/null 2>&1
+  else
+    reg_exec test -f "$FS_ROOT/$(blob_key "$1")"
+  fi
 }
 
-# Empty the cache: delete stored content, then restart so no descriptor stays in memory.
+# Delete one blob's data and leave its link, as age-based cleanup does.
+delete_blob_data() {
+  if [ "$STORAGE" = s3 ]; then
+    s3 s3 rm "s3://$S3_BUCKET/$S3_PREFIX/$(blob_key "$1")" >&2
+  else
+    reg_exec rm "$FS_ROOT/$(blob_key "$1")"
+  fi
+}
+
+# Empty the cache, restart the registry, and check storage is empty. A leftover
+# egress cut from an interrupted warm run would stop the restart (the registry
+# needs its upstream to start), so it is removed first.
 reset_storage() {
-  k -n "$NAMESPACE" exec "$(registry_pod)" -c registry -- rm -rf /var/lib/registry/docker || return 1
+  restore_registry_egress || return 1
+  if [ "$STORAGE" = s3 ]; then
+    s3 s3 rm "s3://$S3_BUCKET/$S3_PREFIX/" --recursive >/dev/null || return 1
+  else
+    reg_exec rm -rf "$FS_ROOT/docker" || return 1
+  fi
   k -n "$NAMESPACE" rollout restart "deploy/${FULLNAME}" >&2 || return 1
   wait_ready || return 1
   [ "$(count_stored)" = 0 ]
+}
+
+# Cut the registry's egress to everything but DNS and the test S3, with a
+# test-only NetworkPolicy. (The registry cannot start without its upstream:
+# it GETs <upstream>/v2/ at startup, registry/proxy/proxyauth.go:76, and
+# panics on error. So the warm journey restarts it first, then cuts egress.)
+cut_registry_egress() {
+  k -n "$NAMESPACE" apply -f - >/dev/null <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: e2e-cut-registry-egress
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: ${RELEASE}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}
+      ports: [{protocol: TCP, port: 8333}]
+EOF
+}
+restore_registry_egress() { k -n "$NAMESPACE" delete networkpolicy e2e-cut-registry-egress --ignore-not-found >/dev/null; }
+
+# True while ghcr.io answers from inside the registry pod (any HTTP status counts).
+upstream_reachable_from_registry() {
+  # busybox wget exits 1 for HTTP errors and network errors alike; an HTTP
+  # answer (ghcr.io sends 401 to anonymous /v2/) means it is reachable.
+  reg_exec sh -c 'out=$(wget -q -T 5 -O /dev/null https://ghcr.io/v2/ 2>&1) || echo "$out" | grep -q "server returned error"'
 }
 
 # pixi_install <namespace> <node> <mirrors TOML array> [--expect-fail]
@@ -129,17 +195,68 @@ registry_request() {
   printf '%s %s\n' "$(printf '%s' "$out" | tail -1)" "$(printf '%s' "$out" | head -n -1)"
 }
 
+# Cold: the cache starts empty (checked), pixi uses the mirror alone, and each
+# package ends up in storage, so the bytes came through the mirror and were kept.
 case_cold() {
   reset_storage || { echo "could not empty the cache before the cold install"; return 1; }
   pixi_install client-a "$WORKER1" "[\"$M\"]" || { echo "pixi install through the mirror alone failed"; return 1; }
-  local entry repo dgst logs
-  logs=$(registry_logs)
+  local entry dgst
   for entry in "${FIXTURE_BLOBS[@]}"; do
-    repo="${entry% *}"; dgst="${entry#* }"
-    grep -q "scheduler entry for [^ ]*channel-mirrors/conda-forge/${repo}@sha256:${dgst}" <<<"$logs" \
-      || { echo "no upstream fetch logged for ${repo}@sha256:${dgst}"; return 1; }
-    blob_stored "$dgst" || { echo "blob ${dgst} not in storage"; return 1; }
+    dgst="${entry#* }"
+    blob_stored "$dgst" || { echo "blob ${dgst} not in storage after the cold install"; return 1; }
   done
+}
+
+# Warm: a restarted registry (nothing in memory) with its internet egress cut
+# serves a fresh pixi pod on the other node from storage alone. Needs cold first.
+case_warm() {
+  local entry rc=0
+  for entry in "${FIXTURE_BLOBS[@]}"; do
+    blob_stored "${entry#* }" || { echo "run cold first: ${entry#* } is not stored"; return 1; }
+  done
+  { k -n "$NAMESPACE" rollout restart "deploy/${FULLNAME}" >&2 && wait_ready; } || { echo "could not restart the registry"; return 1; }
+  upstream_reachable_from_registry || { echo "probe broken: ghcr.io not reachable before the cut"; return 1; }
+  cut_registry_egress || { echo "could not cut the registry's egress"; return 1; }
+  for _ in $(seq 12); do upstream_reachable_from_registry || break; sleep 5; done
+  if upstream_reachable_from_registry; then
+    echo "ghcr.io still reachable from the registry after the egress cut"; rc=1
+  else
+    pixi_install client-a "$WORKER2" "[\"$M\"]" || { echo "install from storage with the upstream cut off failed"; rc=1; }
+  fi
+  restore_registry_egress
+  return $rc
+}
+
+# Expired: blob data removed by age (sidecar or bucket lifecycle rule) leaves
+# its link behind; the next install through the mirror alone re-fetches it.
+case_expired() {
+  local entry dgst
+  for entry in "${FIXTURE_BLOBS[@]}"; do
+    dgst="${entry#* }"
+    blob_stored "$dgst" || { echo "run cold first: $dgst is not stored"; return 1; }
+    delete_blob_data "$dgst" || { echo "could not delete $dgst"; return 1; }
+    ! blob_stored "$dgst" || { echo "$dgst still stored after delete"; return 1; }
+  done
+  pixi_install client-a "$WORKER1" "[\"$M\"]" || { echo "install after the data expired failed"; return 1; }
+  for entry in "${FIXTURE_BLOBS[@]}"; do
+    blob_stored "${entry#* }" || { echo "${entry#* } was not re-fetched into storage"; return 1; }
+  done
+}
+
+# Cleanup (filesystem): the sidecar deletes blob data older than maxAgeMinutes
+# (ci-values sets a 1-minute sweep). Age one blob 30 days; the other stays.
+case_cleanup() {
+  if [ "$STORAGE" != filesystem ]; then echo "SKIP: S3 storage is bounded by a bucket lifecycle rule"; return 3; fi
+  local old="${FIXTURE_BLOBS[0]#* }" fresh="${FIXTURE_BLOBS[1]#* }"
+  blob_stored "$old" && blob_stored "$fresh" || { echo "run cold first"; return 1; }
+  reg_exec touch -d "$(date -u -d '30 days ago' '+%Y-%m-%d %H:%M:%S')" "$FS_ROOT/$(blob_key "$old")" \
+    || { echo "could not age $old"; return 1; }
+  for _ in $(seq 36); do
+    blob_stored "$old" || break
+    sleep 5
+  done
+  ! blob_stored "$old" || { echo "the sidecar did not delete the aged blob within 3 minutes"; return 1; }
+  blob_stored "$fresh" || { echo "the sidecar deleted a fresh blob"; return 1; }
 }
 
 case_mirror_down() {
@@ -178,7 +295,7 @@ case_push_refused() {
   log "delete: $out"
   case "$out" in 2*) echo "delete was accepted: $out"; return 1 ;; esac
   grep -q UNSUPPORTED <<<"$out" || { echo "delete not refused as UNSUPPORTED: $out"; return 1; }
-  # storage.delete.enabled is on for TTL expiry; the API must still refuse blob deletes.
+  # Proxy mode must refuse blob deletes through the API.
   out=$(registry_request DELETE "/v2/channel-mirrors/conda-forge/noarch/tzdata/blobs/sha256:${tz}")
   log "blob delete: $out"
   case "$out" in 2*) echo "blob delete was accepted: $out"; return 1 ;; esac
@@ -187,7 +304,7 @@ case_push_refused() {
   [ "$before" = "$after" ] || { echo "stored file count changed: $before -> $after"; return 1; }
 }
 
-ALL_CASES=(cold mirror-down missing-upstream push-refused)
+ALL_CASES=(cold warm expired cleanup mirror-down missing-upstream push-refused)
 cases=("$@")
 [ ${#cases[@]} -gt 0 ] || cases=("${ALL_CASES[@]}")
 
@@ -196,8 +313,11 @@ for c in "${cases[@]}"; do
   fn="case_${c//-/_}"
   if ! declare -F "$fn" >/dev/null; then echo "FAIL $c: unknown case"; failed=1; continue; fi
   log "case $c"
-  if reason=$("$fn"); then
+  rc=0; reason=$("$fn") || rc=$?
+  if [ "$rc" -eq 0 ]; then
     echo "PASS $c"
+  elif [ "$rc" -eq 3 ]; then
+    echo "SKIP $c: ${reason#SKIP: }"
   else
     echo "FAIL $c: ${reason:-see output above}"
     failed=1

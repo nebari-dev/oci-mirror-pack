@@ -29,9 +29,9 @@ their workflows have been removed.
   upstreams for the same path.
 - No client writes: proxy mode refuses uploads, mounts and deletes. Do not add credentials or a
   push path.
-- Exactly one replica, strategy `Recreate`. Two Distribution instances sharing a storage location
-  overwrite each other's `/scheduler-state.json`. Do not add a `replicas` value or a
-  PodDisruptionBudget.
+- Exactly one replica, strategy `Recreate`. The filesystem PVC is ReadWriteOnce, and more than one
+  instance per storage location has not been tested (the proxy TTL, whose state file made it unsafe,
+  is off). Do not add a `replicas` value or a PodDisruptionBudget without testing that first.
 - TLS comes from NIC's `nebari-ca-issuer`; clients trust it through `nebari-trust-bundle`. Do not
   add a pack-owned CA.
 - The mirror is an internal service with no user-facing route: `nebariapp_integration: none`.
@@ -71,11 +71,11 @@ bash tests/e2e/kind-e2e.sh up            # create or reuse kind cluster oci-mirr
 bash tests/e2e/kind-e2e.sh test [case..] # run tests/e2e/run.sh against it
 bash tests/e2e/kind-e2e.sh down          # delete the cluster
 KEEP_CLUSTER=1 bash tests/e2e/kind-e2e.sh   # full run, but leave the cluster up
-STORAGE=filesystem                       # storage backend for up (default filesystem)
+STORAGE=filesystem|s3                    # storage backend for up (default filesystem); s3 adds a test SeaweedFS
 ```
 
-The cases (`run.sh`) are the spec's journeys: `cold`, `mirror-down`, `missing-upstream`,
-`push-refused`. `dev/Makefile` wraps them (`kind-up`, `e2e`, `down`).
+The cases (`run.sh`) are the spec's journeys: `cold`, `warm`, `expired`, `cleanup` (filesystem only),
+`mirror-down`, `missing-upstream`, `push-refused`. `warm`, `expired` and `cleanup` need `cold` first. `dev/Makefile` wraps them (`kind-up`, `e2e`, `down`).
 
 Third-party actions are pinned to a full commit SHA with a version comment. Every container image in
 the chart and in tests is pinned by digest. Every binary a workflow or script downloads is checked

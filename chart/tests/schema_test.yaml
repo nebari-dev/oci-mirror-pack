@@ -14,26 +14,41 @@ tests:
     asserts:
       - failedTemplate: {}
 
-  - it: rejects a bare-number ttl
+  - it: rejects the removed cache.ttl
     values: [required-values.yaml]
     set:
-      cache.ttl: 0
+      cache.ttl: 168h
     asserts:
       - failedTemplate: {}
 
-  - it: accepts "0" as a ttl
+  - it: rejects a zero max age
     values: [required-values.yaml]
     set:
-      cache.ttl: "0"
+      cache.cleanup.maxAgeMinutes: 0
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a max age written as a duration string
+    values: [required-values.yaml]
+    set:
+      cache.cleanup.maxAgeMinutes: 7d
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a zero cleanup interval
+    values: [required-values.yaml]
+    set:
+      cache.cleanup.intervalMinutes: 0
+    asserts:
+      - failedTemplate: {}
+
+  - it: accepts whole minutes for max age and interval
+    values: [required-values.yaml]
+    set:
+      cache.cleanup.maxAgeMinutes: 1440
+      cache.cleanup.intervalMinutes: 15
     asserts:
       - hasDocuments: {count: 1}
-
-  - it: rejects a ttl in days
-    values: [required-values.yaml]
-    set:
-      cache.ttl: 7d
-    asserts:
-      - failedTemplate: {}
 
   - it: rejects an unknown storage type
     values: [required-values.yaml]
@@ -41,3 +56,24 @@ tests:
       storage.type: gcs
     asserts:
       - failedTemplate: {}
+
+  - it: rejects a root directory without a leading slash
+    values: [s3-values.yaml]
+    set:
+      storage.s3.rootDirectory: foo
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a root directory with a trailing slash
+    values: [s3-values.yaml]
+    set:
+      storage.s3.rootDirectory: /foo/
+    asserts:
+      - failedTemplate: {}
+
+  - it: accepts an absolute root directory
+    values: [s3-values.yaml]
+    set:
+      storage.s3.rootDirectory: /foo
+    asserts:
+      - hasDocuments: {count: 1}

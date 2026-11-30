@@ -7,8 +7,8 @@ metadata:
   labels:
     {{- include "nebari-oci-mirror.labels" . | nindent 4 }}
 spec:
-  # Exactly one replica, replaced with Recreate: two Distribution instances that
-  # share a storage location overwrite each other's /scheduler-state.json.
+  # Exactly one replica, replaced with Recreate: the filesystem PVC is
+  # ReadWriteOnce, and more than one instance per storage location is untested.
   replicas: 1
   strategy:
     type: Recreate
@@ -54,6 +54,17 @@ spec:
             periodSeconds: 10
           securityContext:
             {{- include "nebari-oci-mirror.containerSecurityContext" 65532 | nindent 12 }}
+          {{- if and (eq .Values.storage.type "s3") (eq .Values.storage.s3.auth "staticKeys") }}
+          # Static keys come from a Secret, never the ConfigMap. IRSA and Pod Identity
+          # need no env here: the AWS SDK's default chain finds their injected tokens.
+          env:
+            - name: REGISTRY_STORAGE_S3_ACCESSKEY
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.storage.s3.existingSecret | quote }}, key: access-key}
+            - name: REGISTRY_STORAGE_S3_SECRETKEY
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.storage.s3.existingSecret | quote }}, key: secret-key}
+          {{- end }}
           {{- with .Values.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
@@ -63,6 +74,25 @@ spec:
             - {name: tls, mountPath: /etc/distribution/tls, readOnly: true}
             - {name: tmp, mountPath: /tmp}
             - {name: data, mountPath: /var/lib/registry}
+        {{- if eq .Values.storage.type "filesystem" }}
+        # Bounds the cache by age: blob data older than cache.cleanup.maxAgeMinutes is
+        # deleted and re-fetched on its next request. S3 uses a bucket lifecycle rule.
+        - name: cleanup
+          image: {{ include "nebari-oci-mirror.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -c
+            - {{ include "nebari-oci-mirror.cleanupCommand" . | quote }}
+          securityContext:
+            {{- include "nebari-oci-mirror.containerSecurityContext" 65532 | nindent 12 }}
+          {{- with .Values.cache.cleanup.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/registry}
+        {{- end }}
       volumes:
         - name: config
           configMap:

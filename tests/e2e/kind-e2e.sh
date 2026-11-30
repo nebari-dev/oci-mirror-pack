@@ -32,7 +32,9 @@ CM_ACMESOLVER="sha256:bba1a80cf367bd9fbf1b8c90c589eea88861c169841ecbc406cf15d590
 TM_IMAGE="sha256:23e2ab0711d77c3d25a7297d480883e8d037659db88dcdc0dab788a08a1b2097"          # trust-manager:v0.22.1
 TM_PACKAGE="sha256:06fe54a72d1ddb268d64a022d0d9f031aa93204136a8e9a131913fc968a3889d"        # trust-pkg-debian-bookworm:20230311-deb12u1.6
 
-DUMP_NAMESPACES=("$NAMESPACE" client-a client-b cert-manager)
+DUMP_NAMESPACES=("$NAMESPACE" client-a client-b cert-manager s3)
+S3_BUCKET=oci-mirror
+S3_ENDPOINT=http://s3.s3.svc:8333
 
 k() { kubectl --context "$CONTEXT" "$@"; }
 
@@ -80,7 +82,17 @@ install_cert_manager() {
 }
 
 install_test_ca() {
-  k apply -f "$HERE/manifests/test-ca.yaml"
+  # trust-manager's validating webhook can refuse connections for a while after
+  # helm --wait returns (its serving cert is issued by cert-manager), so retry
+  # the apply until the webhook accepts the Bundle.
+  k -n cert-manager rollout status deploy/trust-manager --timeout=180s
+  local i
+  for i in $(seq 30); do
+    k apply -f "$HERE/manifests/test-ca.yaml" && break
+    [ "$i" -eq 30 ] && return 1
+    echo "webhook not ready yet, retrying in 5s" >&2
+    sleep 5
+  done
   k -n cert-manager wait --for=condition=Ready certificate/nebari-root-ca --timeout=120s
   k wait --for=condition=Ready clusterissuer/nebari-ca-issuer --timeout=120s
 }
@@ -105,11 +117,32 @@ create_namespaces() {
   done
 }
 
+# Test-only S3 (SeaweedFS) with one bucket, and the static keys Secret the chart reads.
+install_s3() {
+  k apply -f "$HERE/manifests/s3.yaml"
+  k -n s3 rollout status deploy/s3 --timeout=180s
+  k -n s3 rollout status deploy/s3-client --timeout=180s
+  k -n s3 exec deploy/s3 -- sh -c "echo 's3.bucket.create -name $S3_BUCKET' | weed shell" >/dev/null
+  k -n s3 exec deploy/s3-client -- aws s3api head-bucket --bucket "$S3_BUCKET"
+  k -n "$NAMESPACE" create secret generic s3-keys \
+    --from-literal=access-key=e2e-access-key --from-literal=secret-key=e2e-secret-key-not-real \
+    --dry-run=client -o yaml | k apply -f -
+}
+
 install_chart() {
+  local storage_args=()
+  if [ "$STORAGE" = s3 ]; then
+    storage_args=(
+      --set storage.s3.bucket="$S3_BUCKET" --set storage.s3.region=us-east-1
+      --set storage.s3.regionEndpoint="$S3_ENDPOINT" --set storage.s3.forcePathStyle=true
+      --set storage.s3.auth=staticKeys --set storage.s3.existingSecret=s3-keys
+    )
+  fi
   helm --kube-context "$CONTEXT" upgrade --install "$RELEASE" "$ROOT/chart" \
     --namespace "$NAMESPACE" \
     -f "$HERE/ci-values.yaml" \
     --set storage.type="$STORAGE" \
+    "${storage_args[@]}" \
     "$@" \
     --wait --timeout 5m
 }
@@ -125,6 +158,7 @@ up() {
   install_cert_manager
   install_test_ca
   create_namespaces
+  [ "$STORAGE" = s3 ] && install_s3
   install_chart
   trap - EXIT
 }

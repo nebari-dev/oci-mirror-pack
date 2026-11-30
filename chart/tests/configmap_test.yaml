@@ -17,25 +17,31 @@ tests:
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    certificate: /etc/distribution/tls/tls\.crt$'}
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    key: /etc/distribution/tls/tls\.key$'}
 
-  - it: proxies the default upstream with the default ttl
+  - it: proxies the default upstream with the proxy ttl off
     values: [required-values.yaml]
     asserts:
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: "https://ghcr\.io"$'}
-      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  ttl: "168h"$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  ttl: "0"$'}
 
-  - it: takes the upstream and ttl from values
+  - it: takes the upstream from values and keeps the proxy ttl off
     values: [required-values.yaml]
     set:
       upstream.url: https://quay.io
-      cache.ttl: "0"
+      cache.cleanup.maxAgeMinutes: 60
     asserts:
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: "https://quay\.io"$'}
-      - matchRegex: {path: 'data["config.yml"]', pattern: "(?m)^  ttl: \"0\"$"}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  ttl: "0"$'}
 
-  - it: enables delete for expiry, disables redirects and uses filesystem storage
+  - it: configures no blob descriptor cache, so deleted data is re-fetched
     values: [required-values.yaml]
     asserts:
-      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  delete:\n    enabled: true$'}
+      - notMatchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  cache:'}
+      - notMatchRegex: {path: 'data["config.yml"]', pattern: 'blobdescriptor'}
+
+  - it: leaves storage deletes off, disables redirects and uses filesystem storage
+    values: [required-values.yaml]
+    asserts:
+      - notMatchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  delete:'}
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  redirect:\n    disable: true$'}
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  filesystem:\n    rootdirectory: /var/lib/registry$'}
 
@@ -48,3 +54,25 @@ tests:
     values: [required-values.yaml]
     asserts:
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: "https://ghcr\.io"$'}
+
+  - it: configures the s3 driver under the default root directory
+    values: [s3-values.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  s3:\n    bucket: "mirror-cache"\n    forcepathstyle: false\n    region: "eu-central-1"\n    rootdirectory: "/mirror/test"$'}
+
+  - it: sets the region endpoint and path style for S3-compatible stores
+    values: [s3-values.yaml]
+    set:
+      storage.s3.regionEndpoint: https://fsn1.your-objectstorage.com
+      storage.s3.forcePathStyle: true
+    asserts:
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    forcepathstyle: true$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    regionendpoint: "https://fsn1\.your-objectstorage\.com"$'}
+
+  - it: never writes S3 keys into the config
+    values: [s3-values.yaml]
+    set:
+      storage.s3.auth: staticKeys
+      storage.s3.existingSecret: s3-keys
+    asserts:
+      - notMatchRegex: {path: 'data["config.yml"]', pattern: '(?i)accesskey|secretkey'}

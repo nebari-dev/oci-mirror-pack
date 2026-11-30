@@ -4,5 +4,9 @@ storage:
   type: filesystem
   filesystem:
     size: 5Gi
+cache:
+  cleanup:
+    # The cleanup journey ages a file and waits for the next sweep.
+    intervalMinutes: 1
 callers:
   - namespace: client-a

@@ -23,3 +23,10 @@ Pinned third-party versions this pack runs or tests with, and the advisory check
 | CVE-2026-97031 | stdlib | 1.26.8 | 1.26.9 | crypto/tls DoS via ECH outer extension references |
 
   Exposure in this pack: once the NetworkPolicy lands (plan Slice 4) the server is reachable only from namespaces in `callers`; before that, from anywhere in the cluster. Its only outbound TLS is to the upstream. The DoS findings could take the mirror down, which clients survive by falling back to conda-forge. The x509 finding concerns the registry's TLS to the upstream; a forged upstream could serve wrong bytes, but pixi verifies every package against the lockfile sha256 and the registry checks blob digests, so it could break installs, not change them. Re-check when Distribution releases 3.1.3 or later.
+
+## Test only
+
+- **SeaweedFS** `docker.io/chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0` (released 2026-11-08): the S3-compatible store for the kind journeys. Chosen over MinIO, whose community images were not checked further, because it runs as one `weed server -s3` pod and Distribution's S3 driver works against it (checked locally: pull-through, stored data, and re-fetch after the data object is deleted). It binds to its first interface unless given `-ip.bind=0.0.0.0`.
+- **aws-cli** `docker.io/amazon/aws-cli:2.40.3@sha256:33a16c53ea442e918b58df67301ad76a8fb57082c39f7e78753b898c3f3e87c2` (2026-11-13): the S3 client the journeys use to list and delete objects. SeaweedFS omits `KeyCount` for an empty prefix, so the journeys count `Contents`.
+- **cert-manager v1.17.2, trust-manager v0.22.1** (NIC's pins), images by digest in `tests/e2e/kind-e2e.sh`.
+- **pixi** `ghcr.io/prefix-dev/pixi:0.83.0-trixie-slim@sha256:e68dfe75...a95` (the one Tapas uses), **curl** `docker.io/curlimages/curl:8.17.0@sha256:935d9100...ff40`.

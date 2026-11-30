@@ -87,20 +87,19 @@ s3:
 {{- define "nebari-oci-mirror.validate" -}}
 {{- if eq .Values.storage.type "s3" -}}
 {{- $_ := required "storage.s3.bucket is required when storage.type is s3" .Values.storage.s3.bucket -}}
-{{- if not .Values.storage.s3.regionEndpoint -}}
-{{- /* Distribution requires a valid AWS region unless a custom endpoint is set (s3-aws/s3.go:218-224). */ -}}
-{{- $_ := required "storage.s3.region is required when storage.s3.regionEndpoint is empty" .Values.storage.s3.region -}}
-{{- end -}}
+{{- /* Always required: without an endpoint Distribution checks it is a known AWS region (s3-aws/s3.go:218-224); with one, aws-sdk-go v1 signs with it and fails every request with MissingRegion when it is empty (aws/session/session.go:906-911, aws/corehandlers/handlers.go:224-226). S3-compatible stores accept any value, such as us-east-1. */ -}}
+{{- $_ := required "storage.s3.region is required (S3-compatible stores accept any value, such as us-east-1)" .Values.storage.s3.region -}}
 {{- if eq .Values.storage.s3.auth "staticKeys" -}}
 {{- $_ := required "storage.s3.existingSecret is required when storage.s3.auth is staticKeys" .Values.storage.s3.existingSecret -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 
-{{/* The cleanup sidecar's loop: delete blob data older than maxAgeMinutes, every intervalMinutes. */}}
+{{/* The cleanup sidecar's loop: delete blob data older than maxAgeMinutes, every intervalMinutes. It runs as PID 1, which gets no default signal handling, so it traps TERM and sleeps in the background to exit promptly on shutdown (Recreate waits for it). Errors are left visible in the logs; the blobs directory only exists after the first fetch. */}}
 {{- define "nebari-oci-mirror.cleanupCommand" -}}
 {{- $c := .Values.cache.cleanup -}}
-{{- printf "while true; do find /var/lib/registry/docker/registry/v2/blobs -type f -name data -mmin +%d -delete 2>/dev/null; sleep %d; done" (int $c.maxAgeMinutes) (mul (int $c.intervalMinutes) 60) -}}
+{{- $dir := "/var/lib/registry/docker/registry/v2/blobs" -}}
+{{- printf "trap 'exit 0' TERM; while true; do if [ -d %s ]; then find %s -type f -name data -mmin +%d -delete; fi; sleep %d & wait $!; done" $dir $dir (int $c.maxAgeMinutes) (mul (int $c.intervalMinutes) 60) -}}
 {{- end -}}
 
 {{/* The Distribution config (config.yml). Proxy mode sets no http.secret: it is only used for uploads, which a pull-through cache refuses. */}}
@@ -124,9 +123,8 @@ proxy:
   ttl: "0"
 # No storage.cache section: without a blob descriptor cache every lookup reads
 # storage, so data removed by age is a miss and is re-fetched from upstream.
+# No storage.delete: in proxy mode only TTL expiry deletes, and the TTL is off.
 storage:
-  delete:
-    enabled: true
   redirect:
     disable: true
 {{ include "nebari-oci-mirror.storageDriver" . | indent 2 }}

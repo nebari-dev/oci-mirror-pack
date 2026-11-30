@@ -29,9 +29,9 @@ their workflows have been removed.
   upstreams for the same path.
 - No client writes: proxy mode refuses uploads, mounts and deletes. Do not add credentials or a
   push path.
-- Exactly one replica, strategy `Recreate`. Two Distribution instances sharing a storage location
-  overwrite each other's `/scheduler-state.json`. Do not add a `replicas` value or a
-  PodDisruptionBudget.
+- Exactly one replica, strategy `Recreate`. The filesystem PVC is ReadWriteOnce, and more than one
+  instance per storage location has not been tested (the proxy TTL, whose state file made it unsafe,
+  is off). Do not add a `replicas` value or a PodDisruptionBudget without testing that first.
 - TLS comes from NIC's `nebari-ca-issuer`; clients trust it through `nebari-trust-bundle`. Do not
   add a pack-owned CA.
 - The mirror is an internal service with no user-facing route: `nebariapp_integration: none`.

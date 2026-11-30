@@ -82,7 +82,17 @@ install_cert_manager() {
 }
 
 install_test_ca() {
-  k apply -f "$HERE/manifests/test-ca.yaml"
+  # trust-manager's validating webhook can refuse connections for a while after
+  # helm --wait returns (its serving cert is issued by cert-manager), so retry
+  # the apply until the webhook accepts the Bundle.
+  k -n cert-manager rollout status deploy/trust-manager --timeout=180s
+  local i
+  for i in $(seq 30); do
+    k apply -f "$HERE/manifests/test-ca.yaml" && break
+    [ "$i" -eq 30 ] && return 1
+    echo "webhook not ready yet, retrying in 5s" >&2
+    sleep 5
+  done
   k -n cert-manager wait --for=condition=Ready certificate/nebari-root-ca --timeout=120s
   k wait --for=condition=Ready clusterissuer/nebari-ca-issuer --timeout=120s
 }
@@ -113,6 +123,7 @@ install_s3() {
   k -n s3 rollout status deploy/s3 --timeout=180s
   k -n s3 rollout status deploy/s3-client --timeout=180s
   k -n s3 exec deploy/s3 -- sh -c "echo 's3.bucket.create -name $S3_BUCKET' | weed shell" >/dev/null
+  k -n s3 exec deploy/s3-client -- aws s3api head-bucket --bucket "$S3_BUCKET"
   k -n "$NAMESPACE" create secret generic s3-keys \
     --from-literal=access-key=e2e-access-key --from-literal=secret-key=e2e-secret-key-not-real \
     --dry-run=client -o yaml | k apply -f -

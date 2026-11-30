@@ -14,7 +14,7 @@
 
 | # | Item | Proof | Check method | Evidence |
 |---|------|-------|--------------|----------|
-| 1 | A Tapas-style pod installs an env through the mirror with an empty cache | A pixi pod in a caller namespace mounts `nebari-trust-bundle`, sets `SSL_CERT_FILE`, lists the mirror first, and runs `pixi install --frozen` on the fixture lockfile: exits 0; registry log shows upstream fetches for each package; the blobs exist under the release's `rootdirectory` in the bucket | automated: `tests/e2e/run.sh cold` | |
+| 1 | A Tapas-style pod installs an env through the mirror with an empty cache | Storage is emptied and checked empty; a pixi pod in a caller namespace mounts `nebari-trust-bundle`, sets `SSL_CERT_FILE`, lists only the mirror, and runs `pixi install --frozen` on the fixture lockfile: exits 0, and each package's blob is then stored under the release's root directory (bucket or PVC), so the bytes came through the mirror and were kept | automated: `tests/e2e/run.sh cold` | |
 | 2 | A second pod on another node is served from storage, not ghcr.io | The registry pod is restarted (nothing in memory), then its internet egress is cut by a NetworkPolicy (ghcr.io checked unreachable from the pod); a pixi pod with an empty cache, pinned to the other worker node, installs the same lockfile through the mirror alone and exits 0 | automated: `tests/e2e/run.sh warm` (2-worker kind) | |
 | 3 | The mirror being down does not stop installs | Deployment scaled to 0; install with mirror first and conda-forge second exits 0 | automated: `tests/e2e/run.sh mirror-down` | |
 | 4 | A package missing upstream does not stop installs | Client mirror `oci://<mirror>/channel-mirrors/no-such-channel` first, conda-forge second: the registry answers 500 for every package (ghcr.io lacks the repo) and the install exits 0; the control with that mirror alone fails | automated: `tests/e2e/run.sh missing-upstream` | |
@@ -42,7 +42,7 @@
 1. **Config change without a pod restart.** `helm upgrade` that changes `upstream.url` or `cache.ttl` must roll the pod; a reasonable admin expects the new setting live. Pinned by a `checksum/config` pod annotation test in Task 3.
 2. **Long release or namespace names.** The Service name, the Certificate's dnsNames and the NOTES client host must all use the same truncated fullname, or TLS fails with a name mismatch. Pinned in Task 3.
 3. **`cache.ttl` written as a bare number** (`ttl: 0` in YAML is an int). Distribution reads an int as nanoseconds. The schema must require a string matching a Go duration. Pinned in Task 2.
-4. **`rootDirectory` without a leading slash or with a trailing slash.** The S3 driver concatenates (`s3.go:1271`), so `foo/` and `/foo` land in different prefixes. Schema requires `^/` and no trailing `/`; the default helper produces `/<ns>/<release>`. Pinned in Task 6.
+4. **`rootDirectory` spelling and the lifecycle prefix.** The S3 driver trims slashes (`s3.go:1270-1272`), so `foo`, `/foo` and `/foo/` are the same prefix `foo/`; the schema still normalizes to `^/` with no trailing `/`, and the default helper produces `/<ns>/<release>`. The real hazard is documentation: an S3 lifecycle rule must use the key prefix without the leading slash, or it matches nothing. Pinned in Task 6 (schema) and the README (Task 12). (Corrected in PR #3 review.)
 5. **A caller entry with no `podSelector`** must admit the whole namespace, and `podSelector: {}` must mean the same. Pinned in Task 9.
 
 ---
@@ -226,7 +226,7 @@ CI: pending on the PR.
 
 **Evidence:** (local, 2026-11-30, fresh cluster per backend)
 ```text
-== unit           helm unittest chart/: 8 suites, 56 tests pass; config-rollout, deterministic: pass
+== unit           helm unittest chart/: 8 suites, 57 tests pass; config-rollout, deterministic: pass (after PR #3 review fixes)
 == e2e fs         STORAGE=filesystem bash tests/e2e/kind-e2e.sh  rc=0
 PASS cold / PASS warm / PASS expired / PASS cleanup / PASS mirror-down / PASS missing-upstream / PASS push-refused
 == e2e s3         STORAGE=s3 bash tests/e2e/kind-e2e.sh  rc=0
@@ -288,7 +288,7 @@ Amendment (2026-11-30, PR #2 review): Distribution's TTL expiry removes only lin
 - [ ] **Step 1:** `cold` under `STORAGE=s3` asserts via `bucket_ls /mirror/<release>/docker/registry/v2/blobs/` that each lockfile digest is stored.
 - [ ] **Step 2:** `warm` case: requires `cold` first in the same run; restart the registry (it must reach the upstream to start, `registry/proxy/proxyauth.go:76`), then apply a test NetworkPolicy cutting its egress to all but DNS and the test S3, and check ghcr.io is unreachable from the pod; `pixi_install client-a <other worker> ["$M"]` exits 0 (mirror only, so bytes came from storage); remove the test policy. (Amended: pointing `upstream.url` at an unreachable host makes the registry crash-loop at startup.)
 - [ ] **Step 3:** `push-refused` under S3 counts objects with `bucket_ls`.
-- [ ] **Step 4:** `expired` case (both backends): after `cold`, delete each fixture blob's `data` object out of band (filesystem: `rm` in the registry pod; s3: delete the object in the bucket), leaving its link; `pixi_install client-a <worker> ["$M"]` (mirror only) exits 0 and the registry log shows a new upstream fetch for each digest, and the data is stored again. This is what an S3 lifecycle rule or the sidecar produces.
+- [ ] **Step 4:** `expired` case (both backends): after `cold`, delete each fixture blob's `data` object out of band (filesystem: `rm` in the registry pod; s3: delete the object in the bucket), leaving its link, and check it is gone; `pixi_install client-a <worker> ["$M"]` (mirror only) exits 0 and the data is stored again. This is what an S3 lifecycle rule or the sidecar produces.
 - [ ] **Step 5:** `cleanup` case (filesystem): with `cache.cleanup.intervalMinutes: 1` in `ci-values.yaml`, set one stored blob's mtime to 30 days ago (`touch -d`) in the registry pod; within 3 minutes the file is gone and a fresh one is untouched.
 - [ ] **Step 6:** Run both storage modes per Validation. Add `s3` to the e2e matrix. Add the Storage layout row (`new`) to contracts.md, update the Mirror endpoint row (no TTL; age-based removal), and remove the storage-growth open issue.
 
@@ -329,7 +329,7 @@ Amendment (2026-11-30, PR #2 review): Distribution's TTL expiry removes only lin
 - Modify: `tests/e2e/run.sh`, `tests/e2e/ci-values.yaml` (egress extra for the in-cluster S3: namespace `s3`, TCP 8333)
 
 - [ ] **Step 1:** `netpol` case: from `client-b`, a TCP connect to `<host>:443` with a 5 s timeout fails; from `client-a`, the same connect succeeds.
-- [ ] **Step 2:** Re-run every earlier case with the policy on (it is on by default): all `PASS`, proving egress allows ghcr.io, its blob host and the test S3.
+- [ ] **Step 2:** Re-run every earlier case with the policy on (it is on by default): all `PASS`, proving egress allows ghcr.io, its blob host and the test S3. `warm` must change first: its test-only egress-cut policy cannot subtract from the chart's own policy (NetworkPolicies add up), so it narrows the chart's policy instead (`helm upgrade --reuse-values --set-json 'networkPolicy.egress.upstreamCIDRs=[]'`, which does not change `checksum/config`) and restores it afterwards.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
 
@@ -387,7 +387,7 @@ Amendment (2026-11-30, PR #2 review): Distribution's TTL expiry removes only lin
 - Modify: `chart/Chart.yaml` (version `0.1.0-alpha.1`), `.github/workflows/test.yaml` (add wiring check), `AGENTS.md` (drop the "no release workflow yet" note)
 
 - [ ] **Step 1:** Add `values-wiring.sh` and the test step; run: FAIL (README has no values table).
-- [ ] **Step 2:** Write the README sections the spec's Decided design item 6 lists, in that order, plus the S3 requirements for each auth mode (bucket policy actions `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`, `s3:ListBucketMultipartUploads`, `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts`; the Pod Identity association for ServiceAccount `<fullname>`), and the EKS NetworkPolicy note (VPC CNI policy agent, NIC #801). The S3 lifecycle rule that bounds storage: expire objects under `<rootDirectory without the leading slash>/docker/registry/v2/blobs/` after `cache.cleanup.maxAgeMinutes` rounded up to days, with an example for AWS (`aws s3api put-bucket-lifecycle-configuration`) and, for S3-compatible stores such as Hetzner Object Storage, a note based on checking that provider's docs for lifecycle expiration support (say plainly if one lacks it: storage then grows until wiped by hand). `examples/nebari-values.yaml`: S3 with `podIdentity`, callers `javo-apps` and Nebi's namespace. `examples/argocd-app.yaml` as mem0-pack's.
+- [ ] **Step 2:** Write the README sections the spec's Decided design item 6 lists, in that order, plus the S3 requirements for each auth mode (bucket policy actions `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`, `s3:ListBucketMultipartUploads`, `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts`; the Pod Identity association for ServiceAccount `<fullname>`), and the EKS NetworkPolicy note (VPC CNI policy agent, NIC #801). Also: `storage.s3.region` is always required (any value for S3-compatible stores), and on AWS without `regionEndpoint` the region must be one aws-sdk-go v1.55.5 knows (newer regions such as `mx-central-1` need `regionEndpoint` set to the regional S3 endpoint). The S3 lifecycle rule that bounds storage: expire objects under `<rootDirectory without the leading slash>/docker/registry/v2/blobs/` after `cache.cleanup.maxAgeMinutes` rounded up to days, with an example for AWS (`aws s3api put-bucket-lifecycle-configuration`) and, for S3-compatible stores such as Hetzner Object Storage, a note based on checking that provider's docs for lifecycle expiration support (say plainly if one lacks it: storage then grows until wiped by hand). `examples/nebari-values.yaml`: S3 with `podIdentity`, callers `javo-apps` and Nebi's namespace. `examples/argocd-app.yaml` as mem0-pack's.
 - [ ] **Step 3:** Run wiring and lint: PASS.
 
 ### Task 13: Dashboard row

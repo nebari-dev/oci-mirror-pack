@@ -38,10 +38,10 @@ tests:
       - notMatchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  cache:'}
       - notMatchRegex: {path: 'data["config.yml"]', pattern: 'blobdescriptor'}
 
-  - it: enables delete for expiry, disables redirects and uses filesystem storage
+  - it: leaves storage deletes off, disables redirects and uses filesystem storage
     values: [required-values.yaml]
     asserts:
-      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  delete:\n    enabled: true$'}
+      - notMatchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  delete:'}
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  redirect:\n    disable: true$'}
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  filesystem:\n    rootdirectory: /var/lib/registry$'}
 

@@ -8,7 +8,6 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$HERE/../.." && pwd)"
 CONTEXT="${CONTEXT:-kind-oci-mirror-e2e}"
 NAMESPACE="${NAMESPACE:-mirror}"
 RELEASE="${RELEASE:-mirror}"
@@ -79,8 +78,11 @@ delete_blob_data() {
   fi
 }
 
-# Empty the cache, restart the registry, and check storage is empty.
+# Empty the cache, restart the registry, and check storage is empty. A leftover
+# egress cut from an interrupted warm run would stop the restart (the registry
+# needs its upstream to start), so it is removed first.
 reset_storage() {
+  restore_registry_egress || return 1
   if [ "$STORAGE" = s3 ]; then
     s3 s3 rm "s3://$S3_BUCKET/$S3_PREFIX/" --recursive >/dev/null || return 1
   else
@@ -293,7 +295,7 @@ case_push_refused() {
   log "delete: $out"
   case "$out" in 2*) echo "delete was accepted: $out"; return 1 ;; esac
   grep -q UNSUPPORTED <<<"$out" || { echo "delete not refused as UNSUPPORTED: $out"; return 1; }
-  # storage.delete.enabled is on for TTL expiry; the API must still refuse blob deletes.
+  # Proxy mode must refuse blob deletes through the API.
   out=$(registry_request DELETE "/v2/channel-mirrors/conda-forge/noarch/tzdata/blobs/sha256:${tz}")
   log "blob delete: $out"
   case "$out" in 2*) echo "blob delete was accepted: $out"; return 1 ;; esac

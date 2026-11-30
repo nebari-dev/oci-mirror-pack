@@ -14,11 +14,16 @@ cache:
   # re-fetched from upstream on its next request (even if it is in use).
   # Filesystem storage: a sidecar does this every intervalMinutes.
   # S3 storage: the sidecar does not run; set a bucket lifecycle rule that expires
-  # <rootDirectory>/docker/registry/v2/blobs/ after the same age (see README).
+  # the key prefix <rootDirectory without its leading slash>/docker/registry/v2/blobs/
+  # (default <namespace>/<release>/docker/registry/v2/blobs/) after the same age.
   # Tags (repodata.json:latest) are always re-checked upstream.
   cleanup:
     maxAgeMinutes: 10080
     intervalMinutes: 60
+    # Resources for the filesystem cleanup sidecar.
+    resources:
+      requests: {cpu: 5m, memory: 8Mi}
+      limits: {cpu: 100m, memory: 32Mi}
 
 storage:
   # s3 or filesystem. Each release needs its own storage location.

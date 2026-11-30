@@ -31,7 +31,8 @@
           "additionalProperties": false,
           "properties": {
             "maxAgeMinutes": {"type": "integer", "minimum": 1},
-            "intervalMinutes": {"type": "integer", "minimum": 1}
+            "intervalMinutes": {"type": "integer", "minimum": 1},
+            "resources": {"type": "object"}
           }
         }
       }

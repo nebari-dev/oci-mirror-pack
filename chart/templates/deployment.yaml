@@ -7,8 +7,8 @@ metadata:
   labels:
     {{- include "nebari-oci-mirror.labels" . | nindent 4 }}
 spec:
-  # Exactly one replica, replaced with Recreate: two Distribution instances that
-  # share a storage location overwrite each other's /scheduler-state.json.
+  # Exactly one replica, replaced with Recreate: the filesystem PVC is
+  # ReadWriteOnce, and more than one instance per storage location is untested.
   replicas: 1
   strategy:
     type: Recreate
@@ -83,12 +83,13 @@ spec:
           command:
             - /bin/sh
             - -c
-            - {{ include "nebari-oci-mirror.cleanupCommand" . }}
+            - {{ include "nebari-oci-mirror.cleanupCommand" . | quote }}
           securityContext:
             {{- include "nebari-oci-mirror.containerSecurityContext" 65532 | nindent 12 }}
+          {{- with .Values.cache.cleanup.resources }}
           resources:
-            requests: {cpu: 5m, memory: 8Mi}
-            limits: {cpu: 100m, memory: 32Mi}
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - {name: data, mountPath: /var/lib/registry}
         {{- end }}

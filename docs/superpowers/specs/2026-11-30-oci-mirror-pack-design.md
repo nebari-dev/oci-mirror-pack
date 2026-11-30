@@ -170,7 +170,7 @@ Grounding: this is a new repo, so grounding is against the repo it is modeled on
 
 **Mirror trust.** Promises: the serving certificate chains to the NIC root in `nebari-trust-bundle`, is renewed by cert-manager, and the pod restarts onto the renewed certificate within about the kubelet sync period plus three liveness failures. Requires: clients mount the bundle and point `SSL_CERT_FILE` at it (or install it into the system store and set `tls-root-certs = "system"`).
 
-**Chart values.** Promises: the schema rejects unknown keys and wrong types; templates fail the render when `networkPolicy.enabled` and `callers` is empty, when `storage.type: s3` lacks `bucket`, and when `auth: staticKeys` lacks `existingSecret`.
+**Chart values.** Promises: the schema rejects unknown keys and wrong types; templates fail the render when `networkPolicy.enabled` and `callers` is empty, when `storage.type: s3` lacks `bucket`, when it lacks `region` without a `regionEndpoint` (Distribution's S3 driver requires one), and when `auth: staticKeys` lacks `existingSecret`.
 
 **Storage layout.** Promises: by default each release writes under `/<namespace>/<release>` in the bucket. Requires: admins who override `rootDirectory` or share a PVC keep releases apart.
 
@@ -261,11 +261,12 @@ Chart named templates (`chart/templates/_helpers.tpl`), each taking the root con
 - `nebari-oci-mirror.config`: the Distribution config as YAML
 - `nebari-oci-mirror.containerSecurityContext`: restricted context (argument: UID)
 - `nebari-oci-mirror.validate`: fails the render on the rules in "Chart values" above
+- `nebari-oci-mirror.cleanupCommand`: the filesystem cleanup sidecar's loop (`find ... -mmin +<maxAgeMinutes> -delete; sleep <intervalMinutes*60>`)
 
 Test scripts:
 
 - `tests/e2e/kind-e2e.sh [up|test|down]`
-- `tests/e2e/run.sh [case...]`, cases `cold warm mirror-down missing-upstream push-refused netpol cert-renewal filesystem`
+- `tests/e2e/run.sh [case...]`, cases `cold warm expired cleanup mirror-down missing-upstream push-refused netpol cert-renewal`; `STORAGE=filesystem|s3` picks the backend
 
 ### Program layout
 ```text
@@ -345,6 +346,7 @@ Release <release> in <ns>
   ConfigMap <fullname>-config         ← nebari-oci-mirror.config(upstream, cache, storage)
   [PVC <fullname>-data]               ← storage.type=filesystem, no existingClaim
   Deployment <fullname> (1, Recreate)
+    containers: registry; cleanup (filesystem only, same image) ← cache.cleanup.*
     mounts: config ← ConfigMap; tls ← Secret <fullname>-tls; /tmp, /var/lib/registry ← emptyDir or PVC
     env:    REGISTRY_STORAGE_S3_ACCESSKEY/SECRETKEY ← storage.s3.existingSecret (staticKeys only)
   Service <fullname> :443 → :5000
@@ -360,7 +362,8 @@ External, injected by the platform: ClusterIssuer nebari-ca-issuer, ConfigMap ne
 | Render determinism | `deterministic.sh` | fake | unit | two renders identical |
 | Values ↔ README / examples | `values-wiring.sh` | fake | unit | documented values exist |
 | pack-metadata | `check-pack-metadata.sh` | real schema | unit | dashboard schema passes |
-| Registry ↔ upstream | `upstream.url` | real ghcr.io (cold, warm); unreachable URL (warm restart) | integration | pull-through and serving from storage |
+| Registry ↔ upstream | `upstream.url`, egress | real ghcr.io (cold); restart then egress cut by a test NetworkPolicy (warm) | integration | pull-through and serving from storage |
+| Registry ↔ age-based removal | `cache.cleanup.*`, deleted blob data | real sidecar (cleanup); data deleted out of band, as a lifecycle rule would (expired) | integration | aged data is removed and re-fetched on demand |
 | Registry ↔ S3 | `storage.s3` | real S3-compatible server in kind; real S3 with IRSA/Pod Identity on int-hub-test | integration | S3 driver, rootdirectory, auth chain |
 | Registry ↔ filesystem | `storage.type: filesystem` | real PVC in kind | integration | the filesystem option works cold and warm |
 | Client ↔ TLS | `tls.issuer` | test CA issuer named `nebari-ca-issuer` in kind; real NIC on int-hub-test | integration | pixi trusts the cert through the bundle |
@@ -371,7 +374,7 @@ External, injected by the platform: ClusterIssuer nebari-ca-issuer, ConfigMap ne
 
 | # | Item | Proof | Check method | Evidence |
 |---|------|-------|--------------|----------|
-| 1 | A Tapas-style pod installs an env through the mirror with an empty cache | A pixi pod in a caller namespace mounts `nebari-trust-bundle`, sets `SSL_CERT_FILE`, lists the mirror first, and runs `pixi install --frozen` on the fixture lockfile: exits 0; registry log shows upstream fetches for each package; the blobs exist under the release's `rootdirectory` in the bucket | automated: `tests/e2e/run.sh cold` | |
+| 1 | A Tapas-style pod installs an env through the mirror with an empty cache | Storage is emptied and checked empty; a pixi pod in a caller namespace mounts `nebari-trust-bundle`, sets `SSL_CERT_FILE`, lists only the mirror, and runs `pixi install --frozen` on the fixture lockfile: exits 0, and each package's blob is then stored under the release's root directory (bucket or PVC), so the bytes came through the mirror and were kept | automated: `tests/e2e/run.sh cold` | |
 | 2 | A second pod on another node is served from storage, not ghcr.io | The registry pod is restarted (nothing in memory), then its internet egress is cut by a NetworkPolicy (ghcr.io checked unreachable from the pod); a pixi pod with an empty cache, pinned to the other worker node, installs the same lockfile through the mirror alone and exits 0 | automated: `tests/e2e/run.sh warm` (2-worker kind) | |
 | 3 | The mirror being down does not stop installs | Deployment scaled to 0; install with mirror first and conda-forge second exits 0 | automated: `tests/e2e/run.sh mirror-down` | |
 | 4 | A package missing upstream does not stop installs | Client mirror `oci://<mirror>/channel-mirrors/no-such-channel` first, conda-forge second: the registry answers 500 for every package (ghcr.io lacks the repo) and the install exits 0; the control with that mirror alone fails | automated: `tests/e2e/run.sh missing-upstream` | |

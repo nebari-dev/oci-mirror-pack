@@ -185,7 +185,7 @@ tests:
           value:
             - /bin/sh
             - -c
-            - while true; do find /var/lib/registry/docker/registry/v2/blobs -type f -name data -mmin +10080 -delete 2>/dev/null; sleep 3600; done
+            - trap 'exit 0' TERM; while true; do if [ -d /var/lib/registry/docker/registry/v2/blobs ]; then find /var/lib/registry/docker/registry/v2/blobs -type f -name data -mmin +10080 -delete; fi; sleep 3600 & wait $!; done
       - contains:
           path: spec.template.spec.containers[1].volumeMounts
           content: {name: data, mountPath: /var/lib/registry}
@@ -202,7 +202,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[1].command[2]
-          value: while true; do find /var/lib/registry/docker/registry/v2/blobs -type f -name data -mmin +60 -delete 2>/dev/null; sleep 60; done
+          value: trap 'exit 0' TERM; while true; do if [ -d /var/lib/registry/docker/registry/v2/blobs ]; then find /var/lib/registry/docker/registry/v2/blobs -type f -name data -mmin +60 -delete; fi; sleep 60 & wait $!; done
 
   - it: runs no cleanup sidecar for s3 storage
     template: templates/deployment.yaml
@@ -210,7 +210,7 @@ tests:
     asserts:
       - lengthEqual: {path: spec.template.spec.containers, count: 1}
 
-  - it: requires a region when no region endpoint is set
+  - it: requires a region without a custom endpoint
     template: templates/deployment.yaml
     values: [s3-values.yaml]
     set:
@@ -219,11 +219,24 @@ tests:
       - failedTemplate:
           errorPattern: storage.s3.region is required
 
-  - it: allows an empty region with a custom endpoint
+  - it: requires a region even with a custom endpoint
+    # aws-sdk-go v1 signs with the configured region when an endpoint is set, and
+    # fails every request with MissingRegion when it is empty.
     template: templates/deployment.yaml
     values: [s3-values.yaml]
     set:
       storage.s3.region: ""
       storage.s3.regionEndpoint: http://s3.example:8333
     asserts:
-      - hasDocuments: {count: 1}
+      - failedTemplate:
+          errorPattern: storage.s3.region is required
+
+  - it: takes the cleanup sidecar's resources from values
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    set:
+      cache.cleanup.resources: {requests: {cpu: 1m, memory: 4Mi}, limits: {cpu: 50m, memory: 16Mi}}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1].resources
+          value: {requests: {cpu: 1m, memory: 4Mi}, limits: {cpu: 50m, memory: 16Mi}}

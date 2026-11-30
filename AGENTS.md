@@ -16,7 +16,7 @@ their workflows have been removed.
 - `README.md` is the install guide. `examples/` holds `nebari-values.yaml` (AWS, Pod Identity,
   Tapas and Nebi as callers) and `argocd-app.yaml` (same values). When you add or change a value
   in `chart/values.yaml`, update the README values table and both examples in the same change
-  (`values-wiring.sh` checks the table and the rendered example).
+  (`values-wiring.sh` checks the table's value names and the rendered example).
 - `docs/architecture/` holds this pack's contracts and confirmed patterns. `docs/*.md` (auth flow,
   NebariApp CRD reference, release-readiness checklist, docs-site requirements) are template
   reference docs. `docs/superpowers/` holds the design spec and the implementation plan.
@@ -64,7 +64,7 @@ helm template test chart/ -f tests/e2e/ci-values.yaml | kubeconform -strict -ign
 ```sh
 helm unittest chart/                             # needs the helm-unittest plugin (v1.2.1 in CI)
 bash chart/tests/config-rollout.sh               # needs helm and yq (mikefarah)
-bash chart/tests/values-wiring.sh                # example renders as documented; README values table matches values.yaml (helm, jq, yq)
+bash chart/tests/values-wiring.sh                # example renders as documented; README values table names the same values as values.yaml (names only, not defaults) (helm, jq, yq)
 ```
 
 `.github/workflows/e2e.yaml` runs the kind journeys on pull requests touching `chart/` or
@@ -92,8 +92,8 @@ install script checks the binary only against the checksum file from the same re
 Releases go through `.github/workflows/release.yaml`, which calls `nebari-dev/.github`
 `pack-release.yaml@v1` on any change to `chart/Chart.yaml` on `main` (or by manual dispatch from
 `main`): it creates the GitHub Release `nebari-oci-mirror-<version>` (a `-` suffix makes it a
-prerelease) and opens a PR in `nebari-dev/helm-repository`. So a PR that touches
-`chart/Chart.yaml` publishes a chart when it merges; bump the version only when a release is
+prerelease) and opens a PR in `nebari-dev/helm-repository`. So a PR that changes the version in
+`chart/Chart.yaml` publishes a chart when it merges (an existing version is skipped); bump the version only when a release is
 intended. No `tag-paths`: the pack ships no image. The repo was created from the template, whose
 own `release.yaml` (same path) fired on creation and was then disabled in Actions settings and
 deleted; if a version bump on `main` does not start "Release Chart", check

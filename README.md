@@ -146,7 +146,7 @@ pixi's config.
 | `storage.s3.bucket` | `""` | Required for S3. |
 | `storage.s3.region` | `""` | Required for S3. On AWS without `regionEndpoint` it must be a region aws-sdk-go v1.55.5 knows; newer regions (for example `mx-central-1`) need `regionEndpoint` set to the regional S3 endpoint. |
 | `storage.s3.regionEndpoint` | `""` | Endpoint of an S3-compatible store. |
-| `storage.s3.forcePathStyle` | `false` | Path-style addressing, needed by most S3-compatible stores. |
+| `storage.s3.forcePathStyle` | `false` | Path-style addressing. Distribution's S3 driver docs say it is required with `regionEndpoint`. |
 | `storage.s3.rootDirectory` | `""` (= `/<namespace>/<release>`) | Prefix inside the bucket. Two releases, including in different clusters, must never share one. |
 | `storage.s3.auth` | `irsa` | `irsa`, `podIdentity` or `staticKeys`. |
 | `storage.s3.existingSecret` | `""` | `staticKeys` only: Secret with keys `access-key` and `secret-key`. |
@@ -158,7 +158,7 @@ pixi's config.
 | `callers` | `[]` | Namespaces allowed to reach the mirror: `{namespace, podSelector?}`, where `podSelector` is a LabelSelector (`matchLabels`/`matchExpressions`). At least one is required while the NetworkPolicy is on. |
 | `networkPolicy.enabled` | `true` | Render the NetworkPolicy. |
 | `networkPolicy.egress.enabled` | `true` | Limit egress (otherwise only ingress is restricted). |
-| `networkPolicy.egress.upstreamCIDRs` | all public IPv4 | TCP 443 destinations; see [Network policy](#network-policy). |
+| `networkPolicy.egress.upstreamCIDRs` | `0.0.0.0/0` minus private, link-local and CGNAT ranges | TCP 443 destinations; see [Network policy](#network-policy). |
 | `networkPolicy.egress.extra` | `[]` | Egress rules appended verbatim. |
 | `serviceAccount.annotations` | `{}` | For IRSA: `eks.amazonaws.com/role-arn`. |
 | `resources` | `{}` | Registry container resources. |
@@ -205,11 +205,22 @@ ttl, so even popular packages are fetched again once per ttl. The schedule lives
 
 A few things expiry does not free, all small or rare: a blob whose entry was lost when the pod
 was killed hard within 5 s of fetching it; a blob whose deletion failed (it is not retried); and
-manifest bytes, such as each `repodata.json` revision's few hundred bytes. To reclaim
-everything, scale the Deployment to 0, empty the storage location, and scale it back: the
-mirror refills on demand. A bucket lifecycle rule is not needed (if you add one, S3 keys have
-no leading slash: `<namespace>/<release>/docker/registry/v2/blobs/` with the default
-`rootDirectory`).
+manifest bytes, such as each `repodata.json` revision's manifest (about 1 KB). Each new
+`repodata.json` revision also brings its data (tens to a couple of hundred MB per subdir),
+kept for the ttl like any blob; size a PVC with that in mind.
+
+To reclaim everything, empty the storage location while the registry is stopped; the mirror
+refills on demand, and a missing `scheduler-state.json` is fine:
+
+1. With Argo CD, turn off automated sync for the Application first (self-heal would scale the
+   Deployment straight back up).
+2. `kubectl -n <namespace> scale deploy/<fullname> --replicas=0`
+3. S3: delete everything under `<namespace>/<release>/` in the bucket (S3 keys have no leading
+   slash). PVC: delete the PVC `<fullname>-data`; the next sync or `helm upgrade` creates an
+   empty one.
+4. Scale back to 1 (or `helm upgrade`, or turn automated sync back on).
+
+A bucket lifecycle rule is not needed.
 
 ## Network policy
 
@@ -231,7 +242,7 @@ egress to DNS, TCP 443 to `upstreamCIDRs`, the EKS Pod Identity agent (IPv4 and 
 ## What happens when
 
 - **The mirror is down or restarting**: clients that list conda-forge second retry, then fetch
-  from conda-forge (about 15 s in a local test with pixi 0.83.0). Restarts happen on upgrades, node drains, and certificate
+  from conda-forge. Restarts happen on upgrades, node drains, and certificate
   renewals.
 - **A package is missing from `ghcr.io/channel-mirrors/conda-forge`** (its repository does not
   exist there): the registry answers 500, and pixi fetches it from conda-forge, again only with
@@ -247,7 +258,8 @@ egress to DNS, TCP 443 to `upstreamCIDRs`, the EKS Pod Identity agent (IPv4 and 
 - **A package is fetched for the first time**: it streams through the mirror and is stored; every
   later request, from any node, is served from storage until it expires (`cache.ttl`).
 - **A `repodata.json` revision expires while ghcr.io is down**: the tag still resolves from
-  storage, but the expired revision is no longer served, so solves fall back to conda-forge.
+  storage, but the expired revision is no longer served, so the request fails. Whether pixi then
+  falls back to conda-forge for repodata during a solve has not been tested.
 
 ## Known limitations
 

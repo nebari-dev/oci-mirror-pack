@@ -361,22 +361,22 @@ CI: pending on the PR.
 **Evidence:** (local, 2026-11-30, fresh cluster per backend)
 ```text
 == unit      helm unittest chart/: 73 tests pass; deterministic: pass
-== e2e fs    rc=0: all cases PASS, including cert-renewal
-             renewal: serial 21F1B04F1BBC23E96B414B284EE6A2EB -> 9EB9FC8D3E939D2AC4D0254C629E04BD, registry restarts 0 -> 1
+== e2e fs    rc=0: all cases PASS, including cert-renewal (after PR #5 review: 0 restarts before, exactly 1 after, caused by the probe)
+             renewal: serial 5ED501A7B07AD46E2DC4A1CF2A0ED68F -> 8F20DD7926E96DCCE505F4E6DFD699DE, registry restarts 0 -> 1
 == e2e s3    rc=0: all cases PASS (cleanup SKIP), including cert-renewal
-             renewal: serial 95425DFC15400E2BF6BEFE3821C36CCE -> 39729388B57101DCA7454A425714497E, registry restarts 0 -> 1
+             renewal: serial 7677AC1C8D067F6200BC37EAAAD7F0D6 -> 6F0E7D26B236ED8784216C714D131531, registry restarts 0 -> 1
 ```
 CI: pending on the PR.
 
 ### Task 11: Liveness probe and renewal journey
 
 **Files:**
-- Modify: `chart/templates/deployment.yaml`, `tests/e2e/run.sh`, `tests/e2e/kind-e2e.sh` (install `cmctl`, pinned with sha256)
+- Modify: `chart/templates/deployment.yaml`, `tests/e2e/run.sh`, `docs/dependencies.md` (the pinned openssl test image). (Shipped without `cmctl`: the renewal is forced by deleting the Secret, which the spec allowed.)
 - Test: `chart/tests/deployment_test.yaml`
 
 - [ ] **Step 1: Failing test:** liveness probe is `exec` `["/bin/sh","-c","sha256sum -c -s /tmp/served-cert.sha256"]`, `periodSeconds: 20`, `failureThreshold: 3`.
 - [ ] **Step 2:** FAIL. **Step 3:** Add the probe. Confirm in the pinned image that `sha256sum -c -s` exists: `docker run --rm --entrypoint sh registry:3.1.2@<digest> -c 'sha256sum --help 2>&1 | grep -- -s'`. **Step 4:** PASS.
-- [ ] **Step 5:** `cert-renewal` case: record the served serial (`openssl s_client -connect <host>:443 -servername <host>` from a pinned image in `client-a`) and the container `restartCount`; `cmctl renew -n mirror <fullname>-tls`; wait up to 5 min until `restartCount` increases; assert the served serial equals the serial in the updated Secret and differs from the old one; `pixi_install client-a worker ["$M"]` exits 0.
+- [ ] **Step 5:** `cert-renewal` case: record the served serial (`openssl s_client -connect <host>:443 -servername <host>` from a pinned image in `client-a`) and the container `restartCount`; delete Secret `<fullname>-tls` so cert-manager reissues it (new key and serial; `cmctl renew` was the alternative); wait up to 5 min until `restartCount` increases; assert the served serial equals the serial in the updated Secret and differs from the old one; `pixi_install client-a worker ["$M"]` exits 0.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
 

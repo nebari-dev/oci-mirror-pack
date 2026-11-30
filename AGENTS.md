@@ -66,7 +66,7 @@ bash chart/tests/config-rollout.sh               # needs helm and yq (mikefarah)
 kubectl, then runs:
 
 ```sh
-bash tests/e2e/kind-e2e.sh               # up, test, down (needs docker, kind, helm, kubectl, jq, yq)
+bash tests/e2e/kind-e2e.sh               # up, test, down (needs docker, kind, helm, kubectl, jq, yq, openssl, base64)
 bash tests/e2e/kind-e2e.sh up            # create or reuse kind cluster oci-mirror-e2e, cert-manager, trust-manager, a stand-in NIC CA, the chart
 bash tests/e2e/kind-e2e.sh test [case..] # run tests/e2e/run.sh against it
 bash tests/e2e/kind-e2e.sh down          # delete the cluster

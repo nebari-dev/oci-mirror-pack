@@ -52,10 +52,16 @@ spec:
           readinessProbe:
             httpGet: {path: /v2/, port: 5000, scheme: HTTPS}
             periodSeconds: 10
+          # The hash is taken before registry loads the certificate, so a renewal
+          # landing in that gap costs one extra restart, never a stale certificate.
           livenessProbe:
             exec:
-              command: [/bin/sh, -c, sha256sum -c -s /tmp/served-cert.sha256]
+              command:
+                - /bin/sh
+                - -c
+                - sha256sum -c -s /tmp/served-cert.sha256 || { echo "serving certificate changed on disk since start; restarting to load it"; exit 1; }
             periodSeconds: 20
+            timeoutSeconds: 5
             failureThreshold: 3
           securityContext:
             {{- include "nebari-oci-mirror.containerSecurityContext" 65532 | nindent 12 }}

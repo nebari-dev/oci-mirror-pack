@@ -351,7 +351,14 @@ served_serial() {
   k -n client-a run "$pod" --image="$OPENSSL_IMAGE" --restart=Never --quiet \
     --overrides='{"spec":{"containers":[{"name":"'"$pod"'","image":"'"$OPENSSL_IMAGE"'","command":["sh","-c","openssl s_client -connect '"$HOST"':443 -servername '"$HOST"' </dev/null 2>/dev/null | openssl x509 -noout -serial"]}]}}' \
     >/dev/null
-  k -n client-a wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$pod" --timeout=60s >/dev/null || true
+  # Wait for either terminal phase: if the connection fails, the pipeline exits
+  # non-zero and the pod ends Failed, which a wait for Succeeded would sit out.
+  local phase=""
+  for _ in $(seq 30); do
+    phase=$(k -n client-a get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null)
+    [ "$phase" = Succeeded ] || [ "$phase" = Failed ] && break
+    sleep 2
+  done
   out=$(k -n client-a logs "$pod" 2>/dev/null | sed -n 's/^serial=//p')
   k -n client-a delete pod "$pod" --wait=false >/dev/null
   [ -n "$out" ] && echo "$out"
@@ -373,7 +380,9 @@ case_cert_renewal() {
   local old new served restarts_before n
   old=$(secret_serial); served=$(served_serial) || { echo "could not read the served certificate"; return 1; }
   [ -n "$old" ] && [ "$old" = "$served" ] || { echo "served serial ($served) does not match the Secret ($old) before renewal"; return 1; }
+  # A healthy registry is left alone: it has been up for several probe periods.
   restarts_before=$(registry_restarts)
+  [ "$restarts_before" = 0 ] || { echo "the registry restarted $restarts_before times before any renewal"; return 1; }
   k -n "$NAMESPACE" delete secret "${FULLNAME}-tls" >&2 || { echo "could not delete the certificate Secret"; return 1; }
   for _ in $(seq 60); do new=$(secret_serial); [ -n "$new" ] && [ "$new" != "$old" ] && break; sleep 2; done
   [ -n "$new" ] && [ "$new" != "$old" ] || { echo "cert-manager did not reissue the certificate"; return 1; }
@@ -386,9 +395,21 @@ case_cert_renewal() {
   # A container restart is not a rollout, so wait on the pod's Ready condition.
   k -n "$NAMESPACE" wait --for=condition=Ready pod -l "app.kubernetes.io/instance=${RELEASE}" --timeout=180s >&2 \
     || { echo "the registry did not become ready after restarting"; return 1; }
-  served=$(served_serial) || { echo "could not read the served certificate after renewal"; return 1; }
+  # Ready does not mean the Service routes to the restarted pod yet; retry.
+  served=""
+  for _ in $(seq 12); do
+    served=$(served_serial) && [ "$served" = "$new" ] && break
+    sleep 5
+  done
+  [ -n "$served" ] || { echo "could not read the served certificate after renewal"; return 1; }
   [ "$served" = "$new" ] || { echo "served serial $served is not the renewed $new"; return 1; }
-  log "renewal: serial $old -> $new, registry restarts $restarts_before -> $(registry_restarts)"
+  # Exactly one restart, caused by the probe: watch past three more probe periods.
+  sleep 75
+  n=$(registry_restarts)
+  [ "$n" = $((restarts_before + 1)) ] || { echo "expected exactly one restart after renewal, got $((n - restarts_before))"; return 1; }
+  k -n "$NAMESPACE" get events --field-selector "involvedObject.name=$(registry_pod),reason=Unhealthy" -o jsonpath='{.items[*].message}' \
+    | grep -q "serving certificate changed on disk" || { echo "the restart was not caused by the certificate liveness probe"; return 1; }
+  log "renewal: serial $old -> $new, registry restarts $restarts_before -> $n"
   pixi_install client-a "$WORKER1" "[\"$M\"]" || { echo "install after renewal failed"; return 1; }
 }
 

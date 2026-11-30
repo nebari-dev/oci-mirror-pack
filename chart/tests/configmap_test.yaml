@@ -17,20 +17,20 @@ tests:
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    certificate: /etc/distribution/tls/tls\.crt$'}
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^    key: /etc/distribution/tls/tls\.key$'}
 
-  - it: proxies the default upstream with the proxy ttl off
+  - it: proxies the default upstream with a 7-day ttl
     values: [required-values.yaml]
     asserts:
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: "https://ghcr\.io"$'}
-      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  ttl: "0"$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  ttl: "168h"$'}
 
-  - it: takes the upstream from values and keeps the proxy ttl off
+  - it: takes the upstream and ttl from values
     values: [required-values.yaml]
     set:
       upstream.url: https://quay.io
-      cache.cleanup.maxAgeMinutes: 60
+      cache.ttl: "24h"
     asserts:
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  remoteurl: "https://quay\.io"$'}
-      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  ttl: "0"$'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  ttl: "24h"$'}
 
   - it: configures no blob descriptor cache, so deleted data is re-fetched
     values: [required-values.yaml]
@@ -38,10 +38,10 @@ tests:
       - notMatchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  cache:'}
       - notMatchRegex: {path: 'data["config.yml"]', pattern: 'blobdescriptor'}
 
-  - it: leaves storage deletes off, disables redirects and uses filesystem storage
+  - it: enables storage deletes for ttl expiry, disables redirects and uses filesystem storage
     values: [required-values.yaml]
     asserts:
-      - notMatchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  delete:'}
+      - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  delete:\n    enabled: true$'}
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  redirect:\n    disable: true$'}
       - matchRegex: {path: 'data["config.yml"]', pattern: '(?m)^  filesystem:\n    rootdirectory: /var/lib/registry$'}
 

@@ -98,13 +98,6 @@ s3:
 {{- end -}}
 {{- end -}}
 
-{{/* The cleanup sidecar's loop: delete blob data older than maxAgeMinutes, every intervalMinutes. It runs as PID 1, which gets no default signal handling, so it traps TERM and sleeps in the background to exit promptly on shutdown (Recreate waits for it). Errors are left visible in the logs; the blobs directory only exists after the first fetch. */}}
-{{- define "nebari-oci-mirror.cleanupCommand" -}}
-{{- $c := .Values.cache.cleanup -}}
-{{- $dir := "/var/lib/registry/docker/registry/v2/blobs" -}}
-{{- printf "trap 'exit 0' TERM; while true; do if [ -d %s ]; then find %s -type f -name data -mmin +%d -delete; fi; sleep %d & wait $!; done" $dir $dir (int $c.maxAgeMinutes) (mul (int $c.intervalMinutes) 60) -}}
-{{- end -}}
-
 {{/* The Distribution config (config.yml). Proxy mode sets no http.secret: it is only used for uploads, which a pull-through cache refuses. */}}
 {{- define "nebari-oci-mirror.config" -}}
 version: 0.1
@@ -120,14 +113,17 @@ http:
     X-Content-Type-Options: [nosniff]
 proxy:
   remoteurl: {{ .Values.upstream.url | quote }}
-  # TTL expiry only removes link files, never the data, so it cannot bound
-  # storage; age-based cleanup does that instead. "0" also means no scheduler
-  # state file in storage.
-  ttl: "0"
+  # Expiry deletes a blob's link and its data (registry/proxy/proxyregistry.go:83-91,
+  # registry/storage/vacuum.go:32-50) ttl after it was fetched from upstream.
+  # The schedule is kept in <storage root>/scheduler-state.json.
+  ttl: {{ .Values.cache.ttl | quote }}
 # No storage.cache section: without a blob descriptor cache every lookup reads
-# storage, so data removed by age is a miss and is re-fetched from upstream.
-# No storage.delete: in proxy mode only TTL expiry deletes, and the TTL is off.
+# storage, so data that is gone (expired, or deleted by hand) is a miss and is
+# re-fetched from upstream.
 storage:
+  # Needed by TTL expiry; proxy mode still refuses deletes through the API.
+  delete:
+    enabled: true
   redirect:
     disable: true
 {{ include "nebari-oci-mirror.storageDriver" . | indent 2 }}

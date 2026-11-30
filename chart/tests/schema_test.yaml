@@ -14,41 +14,33 @@ tests:
     asserts:
       - failedTemplate: {}
 
-  - it: rejects the removed cache.ttl
+  - it: rejects the removed cache.cleanup
     values: [required-values.yaml]
     set:
-      cache.ttl: 168h
+      cache.cleanup.maxAgeMinutes: 60
     asserts:
       - failedTemplate: {}
 
-  - it: rejects a zero max age
+  - it: rejects a bare-number ttl
     values: [required-values.yaml]
     set:
-      cache.cleanup.maxAgeMinutes: 0
+      cache.ttl: 0
     asserts:
       - failedTemplate: {}
 
-  - it: rejects a max age written as a duration string
+  - it: accepts "0" as a ttl (never expire)
     values: [required-values.yaml]
     set:
-      cache.cleanup.maxAgeMinutes: 7d
-    asserts:
-      - failedTemplate: {}
-
-  - it: rejects a zero cleanup interval
-    values: [required-values.yaml]
-    set:
-      cache.cleanup.intervalMinutes: 0
-    asserts:
-      - failedTemplate: {}
-
-  - it: accepts whole minutes for max age and interval
-    values: [required-values.yaml]
-    set:
-      cache.cleanup.maxAgeMinutes: 1440
-      cache.cleanup.intervalMinutes: 15
+      cache.ttl: "0"
     asserts:
       - hasDocuments: {count: 1}
+
+  - it: rejects a ttl in days
+    values: [required-values.yaml]
+    set:
+      cache.ttl: 7d
+    asserts:
+      - failedTemplate: {}
 
   - it: rejects an unknown storage type
     values: [required-values.yaml]

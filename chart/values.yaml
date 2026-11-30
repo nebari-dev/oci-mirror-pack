@@ -10,20 +10,11 @@ upstream:
   url: https://ghcr.io
 
 cache:
-  # Storage is bounded by age: blob data older than maxAgeMinutes is deleted and
-  # re-fetched from upstream on its next request (even if it is in use).
-  # Filesystem storage: a sidecar does this every intervalMinutes.
-  # S3 storage: the sidecar does not run; set a bucket lifecycle rule that expires
-  # the key prefix <rootDirectory without its leading slash>/docker/registry/v2/blobs/
-  # (default <namespace>/<release>/docker/registry/v2/blobs/) after the same age.
+  # How long a blob is kept after it was fetched from upstream, as a quoted Go
+  # duration ("168h", "30m"); then Distribution deletes its data, and the next
+  # request fetches it again. Local hits do not extend it. "0" never expires.
   # Tags (repodata.json:latest) are always re-checked upstream.
-  cleanup:
-    maxAgeMinutes: 10080
-    intervalMinutes: 60
-    # Resources for the filesystem cleanup sidecar.
-    resources:
-      requests: {cpu: 5m, memory: 8Mi}
-      limits: {cpu: 100m, memory: 32Mi}
+  ttl: "168h"
 
 storage:
   # s3 or filesystem. Each release needs its own storage location.

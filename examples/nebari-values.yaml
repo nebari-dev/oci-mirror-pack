@@ -1,0 +1,17 @@
+# Values for a Nebari cluster on AWS (EKS): S3 through EKS Pod Identity, Tapas's
+# app namespace and Nebi as callers. Change the placeholders marked CHANGE.
+storage:
+  type: s3
+  s3:
+    bucket: CHANGE-oci-mirror-cache
+    region: us-east-1               # CHANGE to the bucket's region
+    auth: podIdentity               # create the Pod Identity association first (README)
+    # rootDirectory defaults to /<namespace>/<release>.
+
+cache:
+  ttl: "168h"                       # cached data is deleted 7 days after it was fetched
+
+# Namespaces whose pods run pixi through the mirror.
+callers:
+  - namespace: javo-apps            # Tapas app pods
+  - namespace: nebi                 # CHANGE to the namespace Nebi runs in

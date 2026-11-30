@@ -22,3 +22,5 @@ jobs:
         run: helm unittest chart/
       - name: config changes roll the pod
         run: bash chart/tests/config-rollout.sh
+      - name: values wiring
+        run: bash chart/tests/values-wiring.sh

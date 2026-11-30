@@ -1,0 +1,43 @@
+# Argo CD Application for the OCI mirror. Change the placeholders marked CHANGE.
+# The chart renders the same bytes every time, so Argo CD sees no drift.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: oci-mirror
+  namespace: argocd
+spec:
+  project: nebari-apps
+  source:
+    repoURL: https://raw.githubusercontent.com/nebari-dev/helm-repository/gh-pages/
+    chart: nebari-oci-mirror
+    targetRevision: 0.1.0-alpha.1   # CHANGE to the version you want
+    helm:
+      valuesObject:
+        # Same values as examples/nebari-values.yaml; fill in the CHANGE placeholders.
+        storage:
+          type: s3
+          s3:
+            bucket: CHANGE-oci-mirror-cache
+            region: us-east-1       # CHANGE
+            auth: podIdentity
+        callers:
+          - namespace: javo-apps
+          - namespace: nebi         # CHANGE
+    # Git source alternative, to run an unreleased commit: replace repoURL, chart
+    # and targetRevision above with these three lines (keep helm). The chart pins
+    # the registry image by digest, so nothing else needs setting.
+    # repoURL: https://github.com/nebari-dev/oci-mirror-pack
+    # path: chart
+    # targetRevision: main          # CHANGE to a commit
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: oci-mirror
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    # No managedNamespaceMetadata: the chart has no NebariApp, so the namespace
+    # does not need the nebari.dev/managed label.

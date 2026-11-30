@@ -1,0 +1,10 @@
+# Fixture for the kind e2e journeys: two tiny conda-forge packages, one
+# platform-specific and one noarch, so the mirror serves both subdirs.
+[workspace]
+name = "mirror-fixture"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+libzlib = "*"
+tzdata = "*"

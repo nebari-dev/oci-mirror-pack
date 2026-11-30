@@ -1,0 +1,8 @@
+# Values for the kind e2e cluster and for CI renders (helm lint, kubeconform,
+# deterministic.sh). kind-e2e.sh overrides storage.type from $STORAGE.
+storage:
+  type: filesystem
+  filesystem:
+    size: 5Gi
+callers:
+  - namespace: client-a

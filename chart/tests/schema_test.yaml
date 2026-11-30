@@ -1,0 +1,43 @@
+suite: values schema
+templates:
+  - templates/configmap.yaml
+tests:
+  - it: renders with the required values
+    values: [required-values.yaml]
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: rejects an unknown top-level key
+    values: [required-values.yaml]
+    set:
+      replicas: 2
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a bare-number ttl
+    values: [required-values.yaml]
+    set:
+      cache.ttl: 0
+    asserts:
+      - failedTemplate: {}
+
+  - it: accepts "0" as a ttl
+    values: [required-values.yaml]
+    set:
+      cache.ttl: "0"
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: rejects a ttl in days
+    values: [required-values.yaml]
+    set:
+      cache.ttl: 7d
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown storage type
+    values: [required-values.yaml]
+    set:
+      storage.type: gcs
+    asserts:
+      - failedTemplate: {}

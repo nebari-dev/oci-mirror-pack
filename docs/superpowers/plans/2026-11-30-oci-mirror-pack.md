@@ -140,6 +140,27 @@ CI: pending on the PR.
 | e2e | `bash tests/e2e/kind-e2e.sh` with `STORAGE=filesystem` and cases `cold mirror-down missing-upstream push-refused` | each case prints `PASS <case>`, exit 0 |
 | CI | PR checks lint, test, e2e | green |
 
+**Evidence:** (local, 2026-11-30)
+```text
+== unit           Test Suites: 7 passed, 7 total; Tests: 35 passed, 35 total
+== rollout        config changes roll the pod
+== deterministic  deterministic
+== lint values    1 chart(s) linted, 0 chart(s) failed
+== lint bare      1 chart(s) linted, 0 chart(s) failed (INFO: funcMap fail on default s3, lint mode)
+== kubeconform    6 resources found - Valid: 5, Invalid: 0, Errors: 0, Skipped: 1 (Certificate CRD)
+== e2e            STORAGE=filesystem bash tests/e2e/kind-e2e.sh  (fresh cluster, rc=0)
+PASS cold
+PASS mirror-down
+PASS missing-upstream
+PASS push-refused
+   (after review fixes, mirror namespace enforcing restricted PSA; blob delete also 405 UNSUPPORTED;
+    mutation RELEASE=no-such-release -> FAIL push-refused, FAIL cold)
+   upload: 405 {"errors":[{"code":"UNSUPPORTED","message":"The operation is unsupported."}]}
+   delete: 405 {"errors":[{"code":"UNSUPPORTED","message":"The operation is unsupported."}]}
+   missing-upstream: package blobs 500, repodata manifests 404 (registry log)
+```
+CI: pending on the PR.
+
 ### Task 3: Chart core templates
 
 **Files:**

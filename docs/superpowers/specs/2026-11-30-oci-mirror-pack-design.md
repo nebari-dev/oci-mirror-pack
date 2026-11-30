@@ -73,6 +73,8 @@ Two choices were made in this design conversation:
 - B. Several replicas, TTL off, an S3 lifecycle rule for growth. Survives a pod loss, but a lifecycle rule deletes blob data while the registry's link files remain, and it is untested whether the proxy then refetches or errors. Each new `repodata.json` is about 100 MB and would accumulate.
 - C. Several replicas with TTL on. Rejected: they overwrite each other's `/scheduler-state.json`.
 
+> **Open issue (PR #2 review, 2026-11-30):** "storage bounded" does not hold. TTL expiry removes only the link file; blob data stays until `registry garbage-collect` runs. See `docs/architecture/contracts.md`, Open issues. A plan amendment decides the fix before anything is released.
+
 **Picked: A.** The Deployment has exactly one replica and strategy `Recreate`, so two pods never share the state file, even during an upgrade. Replicas are not a values option.
 
 **Certificate reload.** Considered:

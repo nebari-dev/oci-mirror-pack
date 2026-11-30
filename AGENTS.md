@@ -16,7 +16,10 @@ their workflows have been removed.
 - `docs/architecture/` holds this pack's contracts and confirmed patterns. `docs/*.md` (auth flow,
   NebariApp CRD reference, release-readiness checklist, docs-site requirements) are template
   reference docs. `docs/superpowers/` holds the design spec and the implementation plan.
-- `.github/`: lint and unit-test workflows, and `.github/scripts/check-template-leftovers.sh`,
+- `tests/e2e/`: the kind journeys (`kind-e2e.sh`, `run.sh`), a pixi fixture lockfile and a stand-in for NIC's
+  in-cluster CA (`manifests/test-ca.yaml`).
+- `docs/dependencies.md`: pinned versions and the advisory check done for each.
+- `.github/`: lint, unit-test and e2e workflows, and `.github/scripts/check-template-leftovers.sh`,
   which fails if template identifiers return to `.github/` or `dev/`.
 
 ## Pack design constraints (from the spec)
@@ -45,16 +48,34 @@ CI mirrors these; run them from the repo root. `.github/workflows/lint.yaml`:
 bash .github/scripts/check-template-leftovers.sh
 bash chart/tests/check-pack-metadata.sh          # needs pyyaml and check-jsonschema
 uvx --from check-jsonschema check-jsonschema --builtin-schema vendor.github-workflows .github/workflows/*.y*ml
-helm lint chart/
+helm lint chart/ -f tests/e2e/ci-values.yaml
+helm lint chart/                                 # bare, as the release's sync-chart step runs it
 bash chart/tests/deterministic.sh                # two renders must be identical
-helm template test chart/ | kubeconform -strict -ignore-missing-schemas -summary
+helm template test chart/ -f tests/e2e/ci-values.yaml | kubeconform -strict -ignore-missing-schemas -summary
 ```
 
 `.github/workflows/test.yaml` (unit tests):
 
 ```sh
 helm unittest chart/                             # needs the helm-unittest plugin (v1.2.1 in CI)
+bash chart/tests/config-rollout.sh               # needs helm and yq (mikefarah)
 ```
+
+`.github/workflows/e2e.yaml` runs the kind journeys on pull requests touching `chart/` or
+`tests/e2e/` (and on manual dispatch), once per storage backend. It installs pinned kind, helm and
+kubectl, then runs:
+
+```sh
+bash tests/e2e/kind-e2e.sh               # up, test, down (needs docker, kind, helm, kubectl)
+bash tests/e2e/kind-e2e.sh up            # create or reuse kind cluster oci-mirror-e2e, cert-manager, trust-manager, a stand-in NIC CA, the chart
+bash tests/e2e/kind-e2e.sh test [case..] # run tests/e2e/run.sh against it
+bash tests/e2e/kind-e2e.sh down          # delete the cluster
+KEEP_CLUSTER=1 bash tests/e2e/kind-e2e.sh   # full run, but leave the cluster up
+STORAGE=filesystem                       # storage backend for up (default filesystem)
+```
+
+The cases (`run.sh`) are the spec's journeys: `cold`, `mirror-down`, `missing-upstream`,
+`push-refused`. `dev/Makefile` wraps them (`kind-up`, `e2e`, `down`).
 
 Third-party actions are pinned to a full commit SHA with a version comment. Every container image in
 the chart and in tests is pinned by digest. Every binary a workflow or script downloads is checked

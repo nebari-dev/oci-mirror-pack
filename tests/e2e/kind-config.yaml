@@ -1,0 +1,8 @@
+# One control plane and two workers, so the warm journey can install on a
+# different node from the cold one.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker

@@ -10,3 +10,14 @@ cache:
     intervalMinutes: 1
 callers:
   - namespace: client-a
+networkPolicy:
+  egress:
+    # The test S3 (STORAGE=s3) runs in the cluster, outside the public CIDRs.
+    extra:
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: s3
+        ports:
+          - protocol: TCP
+            port: 8333

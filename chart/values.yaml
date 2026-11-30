@@ -54,16 +54,24 @@ tls:
 
 # Namespaces (and optionally pods) allowed to reach the mirror.
 # - namespace: javo-apps
-#   podSelector: {}          # optional; absent means every pod in the namespace
+#   podSelector:             # optional LabelSelector; absent or {} admits every pod
+#     matchLabels: {app.kubernetes.io/name: javo-gateway}
 callers: []
 
 networkPolicy:
   enabled: true
   egress:
     enabled: true
+    # TCP 443 destinations: the upstream, the host it redirects blob downloads to
+    # (ghcr.io sends them to pkg-containers.githubusercontent.com, which is in
+    # GitHub's "web" meta ranges, not "packages"), and public S3 endpoints.
+    # Private, link-local and CGNAT ranges are excluded.
     upstreamCIDRs:
       - cidr: 0.0.0.0/0
-        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+    # Egress rules appended verbatim. Needed for anything on a private address:
+    # an STS or S3 VPC interface endpoint with private DNS (IRSA calls STS),
+    # an S3-compatible store on a private IP, an HTTPS proxy.
     extra: []
 
 serviceAccount:

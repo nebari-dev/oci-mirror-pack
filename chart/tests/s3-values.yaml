@@ -3,3 +3,5 @@ storage:
   s3:
     bucket: mirror-cache
     region: eu-central-1
+callers:
+  - namespace: caller-ns

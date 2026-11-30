@@ -240,3 +240,22 @@ tests:
       - equal:
           path: spec.template.spec.containers[1].resources
           value: {requests: {cpu: 1m, memory: 4Mi}, limits: {cpu: 50m, memory: 16Mi}}
+
+  - it: requires at least one caller while the NetworkPolicy is on
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    set:
+      networkPolicy.enabled: true
+      callers: []
+    asserts:
+      - failedTemplate:
+          errorPattern: callers is required
+
+  - it: needs no callers when the NetworkPolicy is off
+    template: templates/deployment.yaml
+    values: [required-values.yaml]
+    set:
+      networkPolicy.enabled: false
+      callers: []
+    asserts:
+      - hasDocuments: {count: 1}

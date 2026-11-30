@@ -14,7 +14,7 @@ Chart templates render identically on every run, so they never call `lookup`, `r
 
 Each `callers[]` entry names a `namespace` and an optional `podSelector`; the server's NetworkPolicy admits the mirror port from each one. At least one caller is required when the policy is enabled. That rule is checked in the templates, not the schema, so a bare `helm lint` passes.
 
-This pack's entries differ from mem0-pack's (spec Deviations): no `serviceAccount`, because there is no Secret to grant, and `podSelector` is optional, because the main caller is a whole app namespace.
+This pack's entries differ from mem0-pack's (spec Deviations): no `serviceAccount`, because there is no Secret to grant, and `podSelector` is optional, because the main caller is a whole app namespace. Here `podSelector` is a full Kubernetes LabelSelector (`matchLabels` and/or `matchExpressions`) rendered verbatim into the peer; mem0-pack's is a bare label map the template wraps in `matchLabels`. The schema rejects the mem0 shape, because a stray key dropped by a client would leave `{}` and admit the whole namespace.
 
 **Source:** mem0-pack `chart/templates/networkpolicy.yaml`, mem0-pack `docs/architecture/contracts.md` ("Chart values callers list")
 

@@ -138,10 +138,19 @@ upstream_reachable_from_registry() {
 # pixi_install <namespace> <node> <mirrors TOML array> [--expect-fail]
 # Runs `pixi install --frozen` on the fixture in a fresh pod with an empty
 # package cache, trusting the cluster CA through nebari-trust-bundle. Returns 0
-# when the outcome matches the expectation.
+# when the outcome matches the expectation. PIXI_FIXTURE names another fixture
+# ConfigMap; PIXI_COMMAND replaces the install command (run in /w after the
+# fixture is copied and the mirrors config written). The pod's log is kept in
+# $PIXI_LOG for the caller to inspect. PIXI_COMMAND and the mirrors array go
+# into single-quoted YAML scalars: they must not contain a single quote.
+PIXI_LOG="$(mktemp)"
+trap 'rm -f "$PIXI_LOG"' EXIT
 pixi_install() {
   local ns="$1" node="$2" mirrors="$3" expect="${4:-}"
+  local fixture="${PIXI_FIXTURE:-pixi-fixture}" command="${PIXI_COMMAND:-pixi install --frozen}"
   local pod="pixi-$(date +%s%N | tail -c 9)"
+  # A missing fixture would leave the pod Pending until the poll times out.
+  k -n "$ns" get configmap "$fixture" >/dev/null || { echo "no ConfigMap $fixture in $ns (re-run kind-e2e.sh up)" >&2; return 1; }
   k -n "$ns" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
@@ -159,6 +168,8 @@ spec:
         - {name: PIXI_CACHE_DIR, value: /tmp/pixi-cache}
         - name: MIRRORS
           value: '${mirrors}'
+        - name: PIXI_COMMAND
+          value: '${command}'
       command:
         - sh
         - -c
@@ -167,7 +178,7 @@ spec:
           mkdir -p /w/.pixi && cp /fixture/pixi.toml /fixture/pixi.lock /w/ && cd /w
           printf '[mirrors]\n"https://conda.anaconda.org/conda-forge" = %s\n' "\$MIRRORS" > .pixi/config.toml
           cat .pixi/config.toml
-          pixi install --frozen
+          sh -c "\$PIXI_COMMAND"
       volumeMounts:
         - {name: trust, mountPath: /etc/nebari/trust, readOnly: true}
         - {name: fixture, mountPath: /fixture, readOnly: true}
@@ -175,7 +186,7 @@ spec:
     - name: trust
       configMap: {name: nebari-trust-bundle}
     - name: fixture
-      configMap: {name: pixi-fixture}
+      configMap: {name: ${fixture}}
 EOF
   local phase=""
   for _ in $(seq 300); do
@@ -183,7 +194,8 @@ EOF
     [ "$phase" = Succeeded ] || [ "$phase" = Failed ] && break
     sleep 2
   done
-  k -n "$ns" logs "$pod" 2>&1 | tail -15 | sed 's/^/    /' >&2
+  k -n "$ns" logs "$pod" >"$PIXI_LOG" 2>&1 || true
+  tail -15 "$PIXI_LOG" | sed 's/^/    /' >&2
   k -n "$ns" delete pod "$pod" --wait=false >/dev/null
   if [ "$expect" = --expect-fail ]; then
     [ "$phase" = Failed ]
@@ -341,6 +353,45 @@ case_missing_upstream() {
   pixi_install client-a "$WORKER1" "[\"$broken\"]" --expect-fail || { echo "control: install with only the missing channel did not fail"; return 1; }
 }
 
+# Solve: with the mirror alone, pixi solves from scratch (no lockfile) and
+# installs, so repodata as well as packages come through the mirror. The lockfile
+# it writes names conda-forge, not the mirror, so it stays usable elsewhere.
+case_solve() {
+  # Earlier cases fetch repodata too, so count only the requests made during this one.
+  local re='"http.request.uri":"/v2/channel-mirrors/conda-forge/[^"]*/repodata.json/[^"]*".*"http.response.status":200'
+  local before after
+  before=$(registry_logs | grep -c "$re") || true
+  PIXI_COMMAND='rm pixi.lock && pixi install && ! grep -q "oci://" pixi.lock && grep -q "conda: https://conda.anaconda.org/conda-forge/" pixi.lock' \
+    pixi_install client-a "$WORKER1" "[\"$M\"]" || { echo "solve and install through the mirror alone failed"; return 1; }
+  after=$(registry_logs | grep -c "$re") || true
+  [ "${after:-0}" -gt "${before:-0}" ] || { echo "the registry served no repodata.json during the solve"; return 1; }
+}
+
+# Late version: a build conda-forge has and ghcr.io does not have yet (here, one
+# that exists nowhere) in a repository ghcr.io has. The registry answers 404, and
+# pixi 0.83.0 treats a mirror's 404 as final: it does not try conda-forge, even
+# listed second (rattler_networking 0.34.0 mirror_middleware.rs marks a mirror
+# failed only on 5xx or a connection error). The build exists nowhere, so the
+# install fails either way: the check is that pixi's error names the mirror. If
+# pixi starts trying conda-forge after a 404, the error names conda-forge, this
+# case fails, and the README's "A version is late" entry needs rewriting.
+case_late_version() {
+  local re='"http.request.uri":"/v2/channel-mirrors/conda-forge/noarch/tzdata/manifests/2099a-h0000000_0".*"http.response.status":404'
+  local before after
+  before=$(registry_logs | grep -c "$re") || true
+  PIXI_FIXTURE=pixi-fixture-absent pixi_install client-a "$WORKER1" "[\"$M\", \"$CF\"]" --expect-fail \
+    || { echo "install of a build absent from the mirror did not fail"; return 1; }
+  # pixi wraps URLs across lines with box-drawing characters: flatten to printable ASCII.
+  local out; out=$(LC_ALL=C tr -cd '[:graph:]' <"$PIXI_LOG")
+  grep -qF "404NotFound" <<<"$out" || { echo "pixi did not report a 404"; return 1; }
+  grep -qF "conda.anaconda.org/conda-forge/noarch/tzdata-2099a" <<<"$out" \
+    && { echo "pixi tried conda-forge after the mirror's 404 (fallback now works: update the README)"; return 1; }
+  grep -qF "${HOST}/v2/channel-mirrors/conda-forge/noarch/tzdata/" <<<"$out" \
+    || { echo "pixi's error does not name the mirror"; return 1; }
+  after=$(registry_logs | grep -c "$re") || true
+  [ "${after:-0}" -gt "${before:-0}" ] || { echo "the registry did not answer 404 for the missing tag"; return 1; }
+}
+
 case_push_refused() {
   local before after out tz="${FIXTURE_BLOBS[1]#* }"
   before=$(count_stored) || { echo "could not count stored files"; return 1; }
@@ -449,7 +500,7 @@ case_cert_renewal() {
 
 # ttl-expiry runs after push-refused: it leaves storage empty, and push-refused's
 # "nothing changed" check needs stored content to mean anything.
-ALL_CASES=(cold warm expired mirror-down missing-upstream push-refused ttl-expiry netpol cert-renewal)
+ALL_CASES=(cold warm expired mirror-down missing-upstream solve late-version push-refused ttl-expiry netpol cert-renewal)
 cases=("$@")
 [ ${#cases[@]} -gt 0 ] || cases=("${ALL_CASES[@]}")
 

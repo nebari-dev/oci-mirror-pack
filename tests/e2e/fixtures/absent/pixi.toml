@@ -1,0 +1,8 @@
+# Fixture for run.sh late-version; see pixi.lock beside it.
+[workspace]
+name = "mirror-fixture-absent"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+tzdata = "*"

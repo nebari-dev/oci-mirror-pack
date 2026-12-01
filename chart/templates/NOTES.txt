@@ -5,7 +5,8 @@ SSL_CERT_FILE=<mount>/ca-certificates.crt (or install it into the system store a
 tls-root-certs = "system" in pixi's config).
 
 pixi config (.pixi/config.toml or ~/.pixi/config.toml), mirror first and conda-forge second
-so installs fall back when the mirror is down or lacks a package:
+so installs fall back when the mirror is down or lacks a package repository (a build
+ghcr.io has not copied yet is not covered: pixi treats that 404 as final, see the README):
 
 [mirrors]
 "https://conda.anaconda.org/conda-forge" = ["oci://{{ include "nebari-oci-mirror.serviceHost" . }}/channel-mirrors/conda-forge", "https://conda.anaconda.org/conda-forge"]

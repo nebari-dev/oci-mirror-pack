@@ -108,6 +108,9 @@ create_namespaces() {
     k -n "$ns" create configmap pixi-fixture \
       --from-file="$HERE/fixtures/env/pixi.toml" --from-file="$HERE/fixtures/env/pixi.lock" \
       --dry-run=client -o yaml | k apply -f -
+    k -n "$ns" create configmap pixi-fixture-absent \
+      --from-file="$HERE/fixtures/absent/pixi.toml" --from-file="$HERE/fixtures/absent/pixi.lock" \
+      --dry-run=client -o yaml | k apply -f -
     # trust-manager projects the bundle into every namespace; wait for it.
     for _ in $(seq 60); do
       k -n "$ns" get configmap nebari-trust-bundle >/dev/null 2>&1 && break

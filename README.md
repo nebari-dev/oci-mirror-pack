@@ -246,7 +246,10 @@ egress to DNS, TCP 443 to `upstreamCIDRs`, the EKS Pod Identity agent (IPv4 and 
 ## What happens when
 
 - **The mirror is down or restarting**: clients that list conda-forge second retry, then fetch
-  from conda-forge. Restarts happen on upgrades, node drains, and certificate
+  from conda-forge. When the mirror is unreachable because a NetworkPolicy drops the traffic (a
+  pod outside `callers` that has the mirror configured), each connection waits for a timeout: on
+  int-hub-test such an install still succeeded through conda-forge, but took 85 s (installs through
+  the mirror took about 20 s). Restarts happen on upgrades, node drains, and certificate
   renewals.
 - **A package is missing from `ghcr.io/channel-mirrors/conda-forge`** (its repository does not
   exist there): the registry answers 500, and pixi fetches it from conda-forge, again only with

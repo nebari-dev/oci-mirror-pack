@@ -26,3 +26,9 @@ CLAUDE.md
 
 # Plan execution scratch
 .superpowers/
+
+# OpenTofu (deploy/aws)
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars

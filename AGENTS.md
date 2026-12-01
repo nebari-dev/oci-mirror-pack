@@ -22,6 +22,8 @@ their workflows have been removed.
   reference docs. `docs/superpowers/` holds the design spec and the implementation plan.
 - `tests/e2e/`: the kind journeys (`kind-e2e.sh`, `run.sh`), a pixi fixture lockfile and a stand-in for NIC's
   in-cluster CA (`manifests/test-ca.yaml`).
+- `deploy/aws/`: OpenTofu for the AWS prerequisites (S3 bucket, IAM role scoped to the release's
+  prefix, EKS Pod Identity association), with `tests/` run against a mocked provider.
 - `docs/dependencies.md`: pinned versions and the advisory check done for each.
 - `.github/`: lint, unit-test and e2e workflows, and `.github/scripts/check-template-leftovers.sh`,
   which fails if template identifiers return to `.github/` or `dev/`.
@@ -57,6 +59,7 @@ helm lint chart/ -f tests/e2e/ci-values.yaml
 helm lint chart/                                 # bare, as the release's sync-chart step runs it
 bash chart/tests/deterministic.sh                # two renders must be identical
 helm template test chart/ -f tests/e2e/ci-values.yaml | kubeconform -strict -ignore-missing-schemas -summary
+(cd deploy/aws && tofu fmt -check -recursive && tofu init -backend=false -lockfile=readonly && tofu validate && tofu test)
 ```
 
 `.github/workflows/test.yaml` (unit tests):

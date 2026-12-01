@@ -168,6 +168,10 @@ pixi's config.
 
 ## S3 permissions
 
+[`deploy/aws/`](deploy/aws/) is an OpenTofu configuration that creates all of this on AWS: the
+bucket, the role with the policy below (scoped to the release's prefix), and the Pod Identity
+association. It prints the matching chart values.
+
 The registry's IAM role (or the keys' user) needs the policy from Distribution's
 [S3 driver docs](https://github.com/distribution/distribution/blob/v3.1.2/docs/content/storage-drivers/s3.md):
 

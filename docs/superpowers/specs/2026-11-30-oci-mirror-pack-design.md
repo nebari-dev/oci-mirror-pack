@@ -131,7 +131,7 @@ Two choices were made in this design conversation:
 ## Resolved at review
 
 - **Missing-upstream test case (journey 4).** The earlier local test (tapas session `fa215e62`, case T3) pointed the client's mirror at a repository path that does not exist on ghcr.io, `oci://<mirror>/channel-mirrors/no-such-channel`, with conda-forge second. The real registry, proxying the real ghcr.io, answered 500 and pixi fell back per file; the same mirror alone failed (control T3b). CI reproduces exactly this: same chart, same upstream, a client mirror path under `channel-mirrors/` that ghcr.io lacks. It exercises ghcr.io's real answer for missing content, so no second upstream is needed. A control run with the broken mirror alone must fail, proving the packages came from conda-forge.
-- **int-hub-test (journey 7).** NetworkPolicy enforcement on EKS lands with NIC #801 (open, expected to merge soon); journey 5 on int-hub-test waits for it to be deployed there. The S3 bucket, IAM role and Pod Identity association are created by hand (or with OpenTofu) outside this pack before journey 7; the README lists exactly what they must grant. Journey 7 tests `auth: podIdentity`, so the Pod Identity egress rule is checked on a real cluster.
+- **int-hub-test (journey 7).** NetworkPolicy enforcement on EKS lands with NIC #801 (open, expected to merge soon); journey 5 on int-hub-test waits for it to be deployed there. The S3 bucket, IAM role and Pod Identity association are created with the OpenTofu in `deploy/aws/` (added after Slice 7 at Chuck's request; see Deviations) before journey 8; the README lists exactly what they must grant. Journey 7 tests `auth: podIdentity`, so the Pod Identity egress rule is checked on a real cluster.
 - **Repo.** Created from `nebari-dev/software-pack-template`, then aligned with mem0-pack where they differ. Creating it waits for Chuck's go-ahead.
 - **Promotion.** All inferred patterns and contracts are promoted (Chuck, 2026-11-30).
 
@@ -181,6 +181,7 @@ Grounding: this is a new repo, so grounding is against the repo it is modeled on
 |---|---|---|
 | `callers[]` entries carry `namespace`, `serviceAccount`, `podSelector` (mem0-pack) | Entries carry `namespace` and an optional `podSelector`, which is a full LabelSelector (mem0-pack's is a bare label map); no `serviceAccount` | There is no Secret to grant, the main consumer is a whole app namespace (Tapas), and a LabelSelector allows `matchExpressions`. The schema rejects the bare-map shape. |
 | Pack ships first-party images built by `pack-build-image.yaml` (mem0-pack) | No image build; the chart uses upstream `registry:3` by digest | Nothing to add to the upstream image; the cert-check wrapper is a shell one-liner. |
+| NIC keeps per-app cloud prerequisites in its EKS module (`nebari-dev/eks-cluster`, e.g. `modules/longhorn-backup`) | The pack ships its own OpenTofu root module, `deploy/aws/`, for its bucket, IAM role and Pod Identity association | Chuck asked for it in the pack: usable without a NIC release, and on clusters NIC did not build. Same module and version NIC uses (eks-pod-identity 2.7.0). |
 
 ### Data models and types
 
@@ -293,6 +294,7 @@ Test scripts:
 + docs/superpowers/specs/2026-11-30-oci-mirror-pack-design.md (this file)
 + examples/nebari-values.yaml, examples/argocd-app.yaml
 + tests/e2e/kind-e2e.sh, tests/e2e/run.sh, tests/e2e/kind-config.yaml (1 control plane, 2 workers)
++ deploy/aws/                       (OpenTofu: bucket, Pod Identity role, association; added after Slice 7)
 + tests/e2e/fixtures/env/{pixi.toml,pixi.lock}
 + .github/workflows/{lint,test,e2e,release,add-to-project}.yaml
 + .github/scripts/check-template-leftovers.sh

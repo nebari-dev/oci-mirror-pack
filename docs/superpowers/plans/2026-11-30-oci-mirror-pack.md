@@ -497,7 +497,7 @@ Amendment (2026-11-30, PR #6 docs check): the PR #2 review's claim that TTL expi
 
 ### Task 16: Deploy and verify
 
-- [ ] **Step 1:** Prerequisite (Chuck, by hand or OpenTofu): S3 bucket, IAM role with the README's policy, Pod Identity association for ServiceAccount `<fullname>` in the chosen namespace. Do not start until Chuck confirms it exists.
+- [ ] **Step 1:** Prerequisite (Chuck): `tofu apply` in `deploy/aws/` (added after Slice 7 at Chuck's request) creates the S3 bucket, the IAM role and the Pod Identity association for ServiceAccount `<fullname>` in the chosen namespace. Do not start until Chuck confirms it exists. Then check on AWS what the mocked tofu tests cannot: as the role, `aws s3api get-object` of a missing key under the prefix answers 404 NoSuchKey (not 403), and the registry's first S3 write succeeds on the bucket-owner-enforced bucket (Distribution sends `x-amz-acl: private`).
 - [ ] **Step 2:** Controller, after asking: add an ArgoCD Application in `dcmcand/nic-test` under `clusters/int-hub-test` from `examples/argocd-app.yaml`, values for the real bucket and region.
 - [ ] **Step 3:** Run journeys by hand with the same commands `run.sh` uses, pasting transcripts and `aws s3 ls` listings. Journey 6 waits for #801 on that cluster; if it is not deployed, record that explicitly, not as passed.
 - [ ] **Step 4:** Draft the nebi issue (pixi pinned at v0.82.1 in `internal/pixi/installer.go`; the `[mirrors]` entry and trust bundle it needs), show it to Chuck, and file it only after approval; add it to project 22.

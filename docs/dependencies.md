@@ -31,3 +31,12 @@ Pinned third-party versions this pack runs or tests with, and the advisory check
 - **cert-manager v1.17.2, trust-manager v0.22.1** (NIC's pins), images by digest in `tests/e2e/kind-e2e.sh`.
 - **pixi** `ghcr.io/prefix-dev/pixi:0.83.0-trixie-slim@sha256:e68dfe75...a95` (the one Tapas uses), **curl** `docker.io/curlimages/curl:8.17.0@sha256:935d9100...ff40`.
 - **openssl** `docker.io/alpine/openssl:3.5.4@sha256:42c7389ef077aed0eb4e96d0abbd094083d701bbaff1313073b061c0c9cd8278` (published 2026-01-24): the TLS client the `cert-renewal` journey uses to read the served certificate's serial. Test-only, talks only to the in-cluster mirror. Newer patch releases exist (3.5.8, 2026-09-26); bump when the e2e images are next refreshed.
+
+## OpenTofu (deploy/aws)
+
+Advisory check: GitHub security advisories of each project, 2026-12-01.
+
+- **hashicorp/aws** `~> 6.72.0` (6.72.0 released 2026-11-04), locked in `deploy/aws/.terraform.lock.hcl` for linux and darwin, amd64 and arm64. Advisories (hashicorp/terraform-provider-aws): none published.
+- **terraform-aws-modules/eks-pod-identity/aws** `2.7.0` (released 2026-01-08), the version NIC's EKS module (`nebari-dev/eks-cluster` 0.11.0) uses; it requires aws `>= 6.28`. Advisories: none published.
+- **OpenTofu** 1.13.9 in CI (released 2026-11-05). Advisories: five published (GHSA-vxp5-g6gx-r4j2, GHSA-q7j3-v8qv-22vq high, GHSA-22w5-2fxg-vrwx, GHSA-pxh5-6rrc-8rjv, GHSA-wcmj-x466-56mm), all fixed in 1.11.14 / 1.12.6 or earlier; 1.13.9 is not affected. The README recommends 1.12.6 or later.
+- **opentofu/setup-opentofu** v2.0.2 (released 2026-06-29), pinned by commit `a1320f8`. Advisories: none published.

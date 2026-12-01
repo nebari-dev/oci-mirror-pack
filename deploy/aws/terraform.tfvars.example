@@ -1,0 +1,23 @@
+# Copy to terraform.tfvars and edit. terraform.tfvars is gitignored.
+
+# AWS region of the EKS cluster; the bucket is created there too.
+region = "us-east-1"
+
+# The EKS cluster name: NIC's project_name (for example "int-hub-test").
+cluster_name = "CHANGE-cluster-name"
+
+# S3 bucket names are global: pick a unique one.
+bucket_name   = "CHANGE-cluster-name-oci-mirror"
+create_bucket = true # false to use an existing bucket
+
+# Where the chart is (or will be) installed: they set the ServiceAccount the role is
+# bound to (<release>-nebari-oci-mirror) and the bucket prefix it may use
+# (<namespace>/<release>/). They must match your Helm release or Argo CD Application:
+# with examples/argocd-app.yaml the release is the Application name, "oci-mirror".
+namespace = "oci-mirror"
+release   = "oci-mirror"
+
+tags = {
+  "managed-by" = "opentofu"
+  "component"  = "oci-mirror"
+}

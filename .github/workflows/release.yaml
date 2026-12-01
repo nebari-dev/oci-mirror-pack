@@ -1,0 +1,33 @@
+name: Release Chart
+
+# Releases the chart through the shared reusable workflow in nebari-dev/.github.
+# Any change to chart/Chart.yaml on main runs it: it packages the chart, creates
+# a GitHub Release (nebari-oci-mirror-<version>; a version with a "-" suffix is a
+# prerelease) and opens a PR in nebari-dev/helm-repository, which publishes it to
+# the Nebari Helm repository and quay.io/nebari/charts.
+#
+# No tag-paths: the pack ships no first-party image. The chart pins
+# registry:3.1.2 by digest in values.yaml.
+#
+# Relies on the org-provided NEBARI_HELM_REPO_TOKEN secret.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "chart/Chart.yaml"
+  # Re-run a release by hand from main (for example if the push run was
+  # skipped). Other refs are refused: pack-release tags the default branch.
+  workflow_dispatch:
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    uses: nebari-dev/.github/.github/workflows/pack-release.yaml@v1
+    with:
+      chart-path: chart
+      chart-name: nebari-oci-mirror
+    secrets:
+      NEBARI_HELM_REPO_TOKEN: ${{ secrets.NEBARI_HELM_REPO_TOKEN }}

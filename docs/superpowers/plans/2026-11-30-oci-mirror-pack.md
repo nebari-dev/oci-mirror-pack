@@ -450,6 +450,15 @@ Amendment (2026-11-30, PR #6 docs check): the PR #2 review's claim that TTL expi
 | release | after merge, `gh release view nebari-oci-mirror-0.1.0-alpha.1 -R nebari-dev/oci-mirror-pack` | prerelease exists; helm-repository PR opened |
 | dashboard | dashboard repo's own CI | green |
 
+**Evidence:** (local, 2026-11-30)
+```text
+== wiring        bash chart/tests/values-wiring.sh -> PASS (mutation: deleting affinity from values.yaml -> FAIL "README table lists values the chart does not have: affinity")
+== lint          helm lint chart/ -f examples/nebari-values.yaml -> 0 failed
+== unit          helm unittest chart/ -> 71 passed; deterministic, workflow schema: pass
+== dashboard     python -m pytest tests/ (software-pack-dashboard#30) -> 59 passed
+== release       after merge: checked below
+```
+
 ### Task 14: README, examples and wiring check
 
 **Files:**

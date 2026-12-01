@@ -34,6 +34,9 @@ Pinned third-party versions this pack runs or tests with, and the advisory check
 
 ## OpenTofu (deploy/aws)
 
-- **hashicorp/aws** `~> 6.72.0` (6.72.0 released 2026-11-04), locked in `deploy/aws/.terraform.lock.hcl` for linux and darwin, amd64 and arm64.
-- **terraform-aws-modules/eks-pod-identity/aws** `2.7.0`, the version NIC's EKS module (`nebari-dev/eks-cluster` 0.11.0) uses; it requires aws `>= 6.28`.
-- **OpenTofu** 1.13.9 in CI (released 2026-11-05), `opentofu/setup-opentofu` v2.0.2 pinned by commit.
+Advisory check: GitHub security advisories of each project, 2026-12-01.
+
+- **hashicorp/aws** `~> 6.72.0` (6.72.0 released 2026-11-04), locked in `deploy/aws/.terraform.lock.hcl` for linux and darwin, amd64 and arm64. Advisories (hashicorp/terraform-provider-aws): none published.
+- **terraform-aws-modules/eks-pod-identity/aws** `2.7.0` (released 2026-01-08), the version NIC's EKS module (`nebari-dev/eks-cluster` 0.11.0) uses; it requires aws `>= 6.28`. Advisories: none published.
+- **OpenTofu** 1.13.9 in CI (released 2026-11-05). Advisories: five published (GHSA-vxp5-g6gx-r4j2, GHSA-q7j3-v8qv-22vq high, GHSA-22w5-2fxg-vrwx, GHSA-pxh5-6rrc-8rjv, GHSA-wcmj-x466-56mm), all fixed in 1.11.14 / 1.12.6 or earlier; 1.13.9 is not affected. The README recommends 1.12.6 or later.
+- **opentofu/setup-opentofu** v2.0.2 (released 2026-06-29), pinned by commit `a1320f8`. Advisories: none published.

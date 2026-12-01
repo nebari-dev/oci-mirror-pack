@@ -22,6 +22,8 @@ output "chart_values" {
         bucket = var.bucket_name
         region = var.region
         auth   = "podIdentity"
+        # The prefix the IAM policy allows; the chart's default, made explicit.
+        rootDirectory = "/${local.prefix}"
       }
     }
   })

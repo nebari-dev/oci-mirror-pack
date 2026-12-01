@@ -1,3 +1,5 @@
+data "aws_partition" "current" {}
+
 locals {
   # The chart's fullname (chart/templates/_helpers.tpl): the release name when it
   # already contains the chart name, else "<release>-nebari-oci-mirror", cut to 63.
@@ -45,6 +47,36 @@ resource "aws_s3_bucket_ownership_controls" "cache" {
   }
 }
 
+# Deny any request that does not use TLS (Distribution uses HTTPS to S3).
+data "aws_iam_policy_document" "tls_only" {
+  statement {
+    sid       = "DenyInsecureTransport"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [local.bucket_arn, "${local.bucket_arn}/*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "tls_only" {
+  count  = var.create_bucket ? 1 : 0
+  bucket = aws_s3_bucket.cache[0].id
+  policy = data.aws_iam_policy_document.tls_only.json
+
+  # Apply after the public access block, so the policy is never evaluated as public.
+  depends_on = [aws_s3_bucket_public_access_block.cache]
+}
+
 resource "aws_s3_bucket_server_side_encryption_configuration" "cache" {
   count  = var.create_bucket ? 1 : 0
   bucket = aws_s3_bucket.cache[0].id
@@ -79,24 +111,15 @@ resource "aws_s3_bucket_lifecycle_configuration" "cache" {
 ################################################################################
 
 # Distribution's documented S3 policy (docs/content/storage-drivers/s3.md at
-# v3.1.2), scoped to this release's prefix.
+# v3.1.2), with object access scoped to this release's prefix. s3:ListBucket stays
+# unconditioned, as Distribution documents it: S3 uses it to answer a GET for a
+# missing key with 404 (a cache miss) instead of 403, and that request carries no
+# s3:prefix a condition could match. Key names in a shared bucket are listable.
 data "aws_iam_policy_document" "s3" {
   statement {
     sid       = "Bucket"
-    actions   = ["s3:GetBucketLocation", "s3:ListBucketMultipartUploads"]
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads"]
     resources = [local.bucket_arn]
-  }
-
-  statement {
-    sid       = "ListPrefix"
-    actions   = ["s3:ListBucket"]
-    resources = [local.bucket_arn]
-
-    condition {
-      test     = "StringLike"
-      variable = "s3:prefix"
-      values   = [local.prefix, "${local.prefix}/*"]
-    }
   }
 
   statement {

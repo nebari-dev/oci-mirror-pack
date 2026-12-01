@@ -12,9 +12,10 @@ create_bucket = true # false to use an existing bucket
 
 # Where the chart is (or will be) installed: they set the ServiceAccount the role is
 # bound to (<release>-nebari-oci-mirror) and the bucket prefix it may use
-# (<namespace>/<release>/). They must match your Helm release or Argo CD Application.
+# (<namespace>/<release>/). They must match your Helm release or Argo CD Application:
+# with examples/argocd-app.yaml the release is the Application name, "oci-mirror".
 namespace = "oci-mirror"
-release   = "mirror"
+release   = "oci-mirror"
 
 tags = {
   "managed-by" = "opentofu"

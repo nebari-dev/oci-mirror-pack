@@ -257,14 +257,15 @@ egress to DNS, TCP 443 to `upstreamCIDRs`, the EKS Pod Identity agent (IPv4 and 
   exist there): the registry answers 500, and pixi fetches it from conda-forge, again only with
   conda-forge listed second (tested in CI).
 - **A version is late on ghcr.io** (the repository exists, the new build is not there yet):
-  the registry answers 404, and pixi 0.83.0 treats a mirror's 404 as final: the install fails,
+  the registry answers 404, and pixi 0.83.0 treats a mirror's 404 for a package as final: the install fails,
   even with conda-forge listed second (pixi moves to the next mirror only on a 5xx or a
   connection error). This only bites a lockfile solved against conda.anaconda.org directly, for
   example on a laptop, that pins a build published in the last few hours: a solve through the
   mirror reads ghcr.io's own `repodata.json`, so it only picks builds ghcr.io has. On
   2026-12-01, a conda-forge-pinning build uploaded at 13:33 UTC was still missing from ghcr.io at
   14:58 UTC. Until the copy catches up, relock through the mirror or install without it (tested
-  in CI by `late-version`, against a build that exists nowhere).
+  in CI by `late-version`, against a build that exists nowhere: pixi's error names the mirror,
+  not conda-forge).
 - **ghcr.io is unreachable**: a running mirror keeps serving what it has stored, and resolves tags
   from storage. A mirror that (re)starts during the outage cannot start: Distribution contacts
   the upstream at startup and exits if it cannot. Clients fall back until ghcr.io returns.

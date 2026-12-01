@@ -141,13 +141,16 @@ upstream_reachable_from_registry() {
 # when the outcome matches the expectation. PIXI_FIXTURE names another fixture
 # ConfigMap; PIXI_COMMAND replaces the install command (run in /w after the
 # fixture is copied and the mirrors config written). The pod's log is kept in
-# $PIXI_LOG for the caller to inspect.
+# $PIXI_LOG for the caller to inspect. PIXI_COMMAND and the mirrors array go
+# into single-quoted YAML scalars: they must not contain a single quote.
 PIXI_LOG="$(mktemp)"
 trap 'rm -f "$PIXI_LOG"' EXIT
 pixi_install() {
   local ns="$1" node="$2" mirrors="$3" expect="${4:-}"
   local fixture="${PIXI_FIXTURE:-pixi-fixture}" command="${PIXI_COMMAND:-pixi install --frozen}"
   local pod="pixi-$(date +%s%N | tail -c 9)"
+  # A missing fixture would leave the pod Pending until the poll times out.
+  k -n "$ns" get configmap "$fixture" >/dev/null || { echo "no ConfigMap $fixture in $ns (re-run kind-e2e.sh up)" >&2; return 1; }
   k -n "$ns" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
@@ -368,10 +371,14 @@ case_solve() {
 # that exists nowhere) in a repository ghcr.io has. The registry answers 404, and
 # pixi 0.83.0 treats a mirror's 404 as final: it does not try conda-forge, even
 # listed second (rattler_networking 0.34.0 mirror_middleware.rs marks a mirror
-# failed only on 5xx or a connection error). This pins that limitation; if it
-# starts passing through to conda-forge, the README's "A version is late" entry
-# needs rewriting.
+# failed only on 5xx or a connection error). The build exists nowhere, so the
+# install fails either way: the check is that pixi's error names the mirror. If
+# pixi starts trying conda-forge after a 404, the error names conda-forge, this
+# case fails, and the README's "A version is late" entry needs rewriting.
 case_late_version() {
+  local re='"http.request.uri":"/v2/channel-mirrors/conda-forge/noarch/tzdata/manifests/2099a-h0000000_0".*"http.response.status":404'
+  local before after
+  before=$(registry_logs | grep -c "$re") || true
   PIXI_FIXTURE=pixi-fixture-absent pixi_install client-a "$WORKER1" "[\"$M\", \"$CF\"]" --expect-fail \
     || { echo "install of a build absent from the mirror did not fail"; return 1; }
   # pixi wraps URLs across lines with box-drawing characters: flatten to printable ASCII.
@@ -381,9 +388,8 @@ case_late_version() {
     && { echo "pixi tried conda-forge after the mirror's 404 (fallback now works: update the README)"; return 1; }
   grep -qF "${HOST}/v2/channel-mirrors/conda-forge/noarch/tzdata/" <<<"$out" \
     || { echo "pixi's error does not name the mirror"; return 1; }
-  local logs; logs=$(registry_logs)
-  grep -q '"http.request.uri":"/v2/channel-mirrors/conda-forge/noarch/tzdata/manifests/2099a-h0000000_0".*"http.response.status":404' <<<"$logs" \
-    || { echo "the registry did not answer 404 for the missing tag"; return 1; }
+  after=$(registry_logs | grep -c "$re") || true
+  [ "${after:-0}" -gt "${before:-0}" ] || { echo "the registry did not answer 404 for the missing tag"; return 1; }
 }
 
 case_push_refused() {
